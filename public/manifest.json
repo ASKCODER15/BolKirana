@@ -1,0 +1,16 @@
+{
+  "name": "BolKirana — बोलकिराना",
+  "short_name": "BolKirana",
+  "description": "Voice-first neighbourhood kirana ordering for Indian homes and shopkeepers",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F2",
+  "theme_color": "#176B4D",
+  "icons": [
+    {
+      "src": "/assets/bolkirana-mark.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}

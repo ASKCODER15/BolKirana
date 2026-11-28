@@ -1,0 +1,39 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-server/
+
+# Environment & secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+*.crt
+
+# Local databases & backups
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.bak
+
+# Archives, logs & local reference dumps
+*.zip
+bolkirana-aistudio/
+*.log
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.tmp
+*.swp

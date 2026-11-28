@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: bolkirana
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: BOLKIRANA_DB_PATH
+        value: /app/data/bolkirana.sqlite
+      - key: GEMINI_API_KEY
+        sync: false
+    disk:
+      name: bolkirana-sqlite
+      mountPath: /app/data
+      sizeGB: 1
