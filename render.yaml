@@ -1,3 +1,12 @@
+# BolKirana — Render Blueprint (Controlled Hackathon Demo on Render Free Tier)
+#
+# STORAGE TRADE-OFF (HONEST NOTICE):
+# - Render's `plan: free` does NOT support persistent disks (`disk:`).
+# - This blueprint runs SQLite inside the container's writable `/app/data` directory,
+#   which is EPHEMERAL across container restarts/redeploys (demo data re-seeds automatically).
+# - For DURABLE SQLite persistence across restarts, switch `plan: starter` ($7/mo) and
+#   uncomment the `disk:` section below, OR deploy the Dockerfile to Railway / Fly.io / Docker Compose.
+
 services:
   - type: web
     name: bolkirana
@@ -5,15 +14,20 @@ services:
     plan: free
     healthCheckPath: /api/health
     envVars:
+      - key: NODE_ENV
+        value: production
       - key: PORT
         value: "3000"
       - key: HOST
         value: "0.0.0.0"
       - key: BOLKIRANA_DB_PATH
         value: /app/data/bolkirana.sqlite
+      - key: ALLOWED_ORIGINS
+        sync: false # Set to your deployed HTTPS URL, e.g. https://bolkirana.onrender.com
       - key: GEMINI_API_KEY
-        sync: false
-    disk:
-      name: bolkirana-sqlite
-      mountPath: /app/data
-      sizeGB: 1
+        sync: false # Optional; app runs 100% offline with deterministic 7-language NLP when omitted
+    # Uncomment below ONLY when upgrading to `plan: starter` or higher for persistent SQLite storage:
+    # disk:
+    #   name: bolkirana-sqlite
+    #   mountPath: /app/data
+    #   sizeGB: 1

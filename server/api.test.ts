@@ -432,4 +432,131 @@ describe('BolKirana Backend & Business Logic Acceptance Suite', () => {
     assert.equal(statusCaptured, 429);
     assert.ok(Number(retryCaptured) >= 1);
   });
+
+  it('26. Unified shopkeeper voice command proposals & shop profile update security', async () => {
+    // Customer role cannot call shopkeeper voice command endpoint or update shop profile
+    const forbiddenCmd = await req('/api/voice/interpret-shopkeeper-command', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: { transcript: 'आटा का stock 20 kilo कर दो', shopId: 'store_sharma' },
+    });
+    assert.equal(forbiddenCmd.status, 403);
+
+    const forbiddenShopPatch = await req('/api/shops/store_sharma', {
+      method: 'PATCH',
+      role: 'CUSTOMER',
+      body: { phone: '+91 98112 00000' },
+    });
+    assert.equal(forbiddenShopPatch.status, 403);
+
+    // Stock adjustment proposal (does not auto-mutate)
+    const stockCmd = await req('/api/voice/interpret-shopkeeper-command', {
+      method: 'POST',
+      role: 'SHOPKEEPER',
+      body: { transcript: 'आटा का stock 20 kilo कर दो', shopId: 'store_sharma' },
+    });
+    assert.equal(stockCmd.status, 200);
+    assert.equal(stockCmd.json.kind, 'STOCK_ADJUSTMENT');
+    assert.equal(stockCmd.json.requiresConfirmation, true);
+
+    // Price update proposal
+    const priceCmd = await req('/api/voice/interpret-shopkeeper-command', {
+      method: 'POST',
+      role: 'SHOPKEEPER',
+      body: { transcript: 'चाय का price 150 रुपये कर दो', shopId: 'store_sharma' },
+    });
+    assert.equal(priceCmd.status, 200);
+    assert.equal(priceCmd.json.kind, 'PRICE_UPDATE');
+    assert.equal(priceCmd.json.requiresConfirmation, true);
+    assert.equal(priceCmd.json.payload.price_paise, 15000);
+
+    // Create product proposal
+    const createCmd = await req('/api/voice/interpret-shopkeeper-command', {
+      method: 'POST',
+      role: 'SHOPKEEPER',
+      body: { transcript: 'एक नया product add करो, Tata Salt, 1 kilo, 28 रुपये', shopId: 'store_sharma' },
+    });
+    assert.equal(createCmd.status, 200);
+    assert.equal(createCmd.json.kind, 'CREATE_PRODUCT');
+    assert.equal(createCmd.json.requiresConfirmation, true);
+    assert.equal(createCmd.json.payload.price_paise, 2800);
+
+    // Read-only report & Udhaar query
+    const reportCmd = await req('/api/voice/interpret-shopkeeper-command', {
+      method: 'POST',
+      role: 'SHOPKEEPER',
+      body: { transcript: 'आज कितने orders आए?', shopId: 'store_sharma' },
+    });
+    assert.equal(reportCmd.status, 200);
+    assert.equal(reportCmd.json.kind, 'REPORT');
+    assert.equal(reportCmd.json.requiresConfirmation, false);
+
+    // Shop profile update succeeds for owning shopkeeper
+    const patchShop = await req('/api/shops/store_sharma', {
+      method: 'PATCH',
+      role: 'SHOPKEEPER',
+      body: { phone: '+91 98112 45899 (Demo)' },
+    });
+    assert.equal(patchShop.status, 200);
+    assert.equal(patchShop.json.shop.phone, '+91 98112 45899 (Demo)');
+  });
+
+  it('27. Cross-language synonym deduplication (sugar = chini), South Indian languages & Budget Auto-Planner', async () => {
+    // Saying "1 kilo sugar and 1 kilo chini" must NOT double Refined Sugar to 2 kg
+    const dedup = await req('/api/voice/interpret-order', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: { transcript: '1 kilo sugar and 1 kilo chini', shopId: 'store_sharma' },
+    });
+    assert.equal(dedup.status, 200);
+    assert.equal(dedup.json.matchedItems.length, 1);
+    assert.equal(dedup.json.matchedItems[0].quantity, 1);
+    assert.ok(Array.isArray(dedup.json.semanticNotes) && dedup.json.semanticNotes.length >= 1);
+
+    // Tamil voice order recognition
+    const tamil = await req('/api/voice/interpret-order', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: { transcript: '2 kilo arisi, 1 kilo sarkkarai, 2 packet paal', shopId: 'store_sharma' },
+    });
+    assert.equal(tamil.status, 200);
+    assert.equal(tamil.json.detectedLanguage, 'TAMIL');
+    assert.equal(tamil.json.matchedItems.length, 3);
+
+    // Smart Budget Auto-Planner strictly respects budget cap
+    const plan = await req('/api/voice/auto-plan', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: { shopId: 'store_sharma', budgetInr: 400, goalText: 'I want to make Dal Chawal and Chai' },
+    });
+    assert.equal(plan.status, 200);
+    assert.ok(plan.json.items.length >= 2);
+    assert.ok(plan.json.totalPaise <= 40000);
+  });
+
+  it('28. Full 8-language end-to-end voice ordering verification (Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam, English)', async () => {
+    const cases: Array<{ lang: string; transcript: string; expectedItems: number }> = [
+      { lang: 'HINDI', transcript: 'दो किलो बासमती चावल, एक किलो चीनी और दो पैकेट दूध', expectedItems: 3 },
+      { lang: 'MARATHI', transcript: 'दादा, २ किलो तांदूळ, १ किलो साखर आणि २ पॅकेट दूध ठेवा', expectedItems: 3 },
+      { lang: 'HINGLISH', transcript: 'Raju bhaiya, do kilo atta, ek kilo chini aur do packet doodh bhej dena', expectedItems: 3 },
+      { lang: 'TAMIL', transcript: '2 kilo arisi, 1 kilo sarkkarai, 2 packet paal', expectedItems: 3 },
+      { lang: 'TELUGU', transcript: '2 kilo biyyam, 1 kilo chakkera, 2 packet paalu', expectedItems: 3 },
+      { lang: 'KANNADA', transcript: '2 kilo akki, 1 kilo sakkare, 2 packet haalu', expectedItems: 3 },
+      { lang: 'MALAYALAM', transcript: '2 kilo ari, 1 kilo panchasara, 2 packet paal', expectedItems: 3 },
+      { lang: 'ENGLISH', transcript: '2 kg basmati rice, 1 kg refined sugar and 2 packets milk', expectedItems: 3 },
+    ];
+
+    for (const c of cases) {
+      const res = await req('/api/voice/interpret-order', {
+        method: 'POST',
+        role: 'CUSTOMER',
+        body: { transcript: c.transcript, shopId: 'store_sharma' },
+      });
+      assert.equal(res.status, 200, `Failed for ${c.lang}`);
+      assert.equal(res.json.detectedLanguage, c.lang, `Expected ${c.lang}, got ${res.json.detectedLanguage}`);
+      assert.equal(res.json.matchedItems.length, c.expectedItems, `Item count mismatch for ${c.lang}`);
+      const totalPaise = res.json.matchedItems.reduce((s: number, it: { lineTotalPaise: number }) => s + it.lineTotalPaise, 0);
+      assert.ok(totalPaise > 0, `Total paise should be positive for ${c.lang}`);
+    }
+  });
 });

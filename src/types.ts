@@ -229,3 +229,25 @@ export interface CustomerUdhaarData {
   }>;
   entries: UdhaarEntry[];
 }
+
+export interface ShopkeeperVoiceCommandProposal {
+  kind:
+    | 'STOCK_ADJUSTMENT'
+    | 'PRICE_UPDATE'
+    | 'CREATE_PRODUCT'
+    | 'SHOP_PROFILE_UPDATE'
+    | 'ORDER_STATUS'
+    | 'REPORT'
+    | 'READ_PENDING_ORDER'
+    | 'UDHAAR_QUERY'
+    | 'UNKNOWN';
+  requiresConfirmation: boolean;
+  confirmationPrompt: string;
+  targetLabel: string;
+  previousValue: string;
+  proposedValue: string;
+  expectedOutcome: string;
+  spokenSummary: string;
+  payload: Record<string, unknown>;
+  engineLabel: string;
+}

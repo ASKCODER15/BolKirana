@@ -112,7 +112,15 @@ export function speakText(text: string, lang: string): void {
       ? 'mr-IN'
       : upper.includes('HINDI') || upper === 'HI-IN'
         ? 'hi-IN'
-        : 'en-IN';
+        : upper.includes('TAMIL') || upper === 'TA-IN'
+          ? 'ta-IN'
+          : upper.includes('TELUGU') || upper === 'TE-IN'
+            ? 'te-IN'
+            : upper.includes('KANNADA') || upper === 'KN-IN'
+              ? 'kn-IN'
+              : upper.includes('MALAYALAM') || upper === 'ML-IN'
+                ? 'ml-IN'
+                : 'en-IN';
     window.speechSynthesis.speak(utter);
   } catch {
     // optional TTS

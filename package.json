@@ -13,12 +13,16 @@
     "test": "tsx --test server/api.test.ts"
   },
   "dependencies": {
+    "@react-three/fiber": "^9.8.2",
     "@tanstack/react-table": "^8.21.3",
     "cors": "^2.8.5",
     "express": "^5.1.0",
+    "gsap": "^3.15.1",
     "lucide-react": "^0.511.0",
+    "motion": "^14.14.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
@@ -26,6 +30,7 @@
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
     "tsx": "^4.19.3",

@@ -1,0 +1,47 @@
+{
+  "cli": {
+    "version": ">= 12.0.0"
+  },
+  "build": {
+    "customer-apk": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "APP_VARIANT": "customer",
+        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "true"
+      }
+    },
+    "shopkeeper-apk": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "APP_VARIANT": "shopkeeper",
+        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "true"
+      }
+    },
+    "customer-production": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "APP_VARIANT": "customer",
+        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "false"
+      }
+    },
+    "shopkeeper-production": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "APP_VARIANT": "shopkeeper",
+        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "false"
+      }
+    }
+  }
+}

@@ -37,6 +37,7 @@ import {
   speakText,
 } from '../api';
 import { TremorBarList, ConfirmDialog } from './IndianPrimitives';
+import { getShopIdentity } from './MarketplaceVisuals';
 import type {
   Shop,
   Product,
@@ -46,6 +47,7 @@ import type {
   Expense,
   ShopInsights,
   ShopUdhaarData,
+  ShopkeeperVoiceCommandProposal,
 } from '../types';
 
 function nextPrimaryAction(order: Order): { label: string; status: OrderStatus } | null {
@@ -67,71 +69,440 @@ function nextPrimaryAction(order: Order): { label: string; status: OrderStatus }
   }
 }
 
-/* ==================== SHOPKEEPER DASHBOARD ==================== */
+const SHOPKEEPER_VOICE_SAMPLES = [
+  'आज कितने orders आए?',
+  'आटा का stock 20 kilo कर दो',
+  'चाय का price 150 रुपये कर दो',
+  'एक नया product add करो, Tata Salt, 1 kilo, 28 रुपये',
+  'आज का pending order पढ़ो',
+  'Ananya ka udhaar balance batao',
+];
+
+/* ==================== SHOPKEEPER DASHBOARD (DIGITAL DUKAAN) ==================== */
 export function ShopkeeperDashboardView({
   shop,
   orders,
   insights,
   onAdvanceOrder,
+  onReloadShop,
   onNavigate,
 }: {
   shop: Shop;
   orders: Order[];
   insights: ShopInsights | null;
   onAdvanceOrder: (orderId: string, status: OrderStatus) => Promise<void>;
+  onReloadShop: () => Promise<void>;
   onNavigate: (tab: string) => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [voiceLang, setVoiceLang] = useState<'hi-IN' | 'mr-IN' | 'en-IN'>('hi-IN');
+  const [voiceInput, setVoiceInput] = useState('');
+  const [listening, setListening] = useState(false);
+  const [cmdBusy, setCmdBusy] = useState(false);
+  const [cmdErr, setCmdErr] = useState('');
+  const [cmdSuccess, setCmdSuccess] = useState('');
+  const [proposal, setProposal] = useState<ShopkeeperVoiceCommandProposal | null>(null);
+  const stopRef = useRef<(() => void) | null>(null);
+
+  const identity = getShopIdentity(shop);
+  const IdentityIcon = identity.icon;
+
   const activeOrders = orders.filter((o) =>
     ['PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'].includes(o.status)
   );
   const preparingCount = (insights?.statusCounts['ACCEPTED'] ?? 0) + (insights?.statusCounts['PREPARING'] ?? 0);
   const readyCount = (insights?.statusCounts['READY_FOR_PICKUP'] ?? 0) + (insights?.statusCounts['OUT_FOR_DELIVERY'] ?? 0);
 
+  async function interpretDukaanCommand(text: string) {
+    if (!text.trim()) return;
+    setCmdBusy(true);
+    setCmdErr('');
+    setCmdSuccess('');
+    try {
+      const res = await apiRequest<ShopkeeperVoiceCommandProposal>('/api/voice/interpret-shopkeeper-command', {
+        method: 'POST',
+        role: 'SHOPKEEPER',
+        body: JSON.stringify({ transcript: text, shopId: shop.id }),
+      });
+      setProposal(res);
+      if (res.spokenSummary) {
+        speakText(res.spokenSummary, voiceLang);
+      }
+    } catch (e) {
+      setCmdErr(e instanceof Error ? e.message : 'Could not parse dukaan command');
+    } finally {
+      setCmdBusy(false);
+    }
+  }
+
+  async function applyConfirmedProposal() {
+    if (!proposal || !proposal.requiresConfirmation || cmdBusy) return;
+    setCmdBusy(true);
+    setCmdErr('');
+    try {
+      const p = proposal.payload;
+      if (proposal.kind === 'STOCK_ADJUSTMENT' && p.productId) {
+        await apiRequest(`/api/products/${String(p.productId)}/stock-adjustments`, {
+          method: 'POST',
+          role: 'SHOPKEEPER',
+          body: JSON.stringify({
+            action: p.action,
+            quantity: Number(p.quantity),
+            note: 'Confirmed via Dukaan Voice Command',
+          }),
+        });
+      } else if (proposal.kind === 'PRICE_UPDATE' && p.productId) {
+        await apiRequest(`/api/products/${String(p.productId)}`, {
+          method: 'PATCH',
+          role: 'SHOPKEEPER',
+          body: JSON.stringify({ price_paise: Number(p.price_paise) }),
+        });
+      } else if (proposal.kind === 'CREATE_PRODUCT') {
+        await apiRequest(`/api/shops/${shop.id}/products`, {
+          method: 'POST',
+          role: 'SHOPKEEPER',
+          body: JSON.stringify({
+            name: String(p.name || ''),
+            local_name: String(p.local_name || p.name || ''),
+            unit: String(p.unit || 'packet'),
+            price_paise: Number(p.price_paise),
+            stock_quantity: Number(p.stock_quantity || 10),
+          }),
+        });
+      } else if (proposal.kind === 'SHOP_PROFILE_UPDATE') {
+        await apiRequest(`/api/shops/${shop.id}`, {
+          method: 'PATCH',
+          role: 'SHOPKEEPER',
+          body: JSON.stringify({ phone: String(p.phone || '') }),
+        });
+      } else if (proposal.kind === 'ORDER_STATUS' && p.orderId && p.status) {
+        await onAdvanceOrder(String(p.orderId), p.status as OrderStatus);
+      }
+      await onReloadShop();
+      setCmdSuccess(`Applied: ${proposal.targetLabel} → ${proposal.proposedValue}`);
+      setProposal(null);
+      setVoiceInput('');
+    } catch (e) {
+      setCmdErr(e instanceof Error ? e.message : 'Could not apply command');
+    } finally {
+      setCmdBusy(false);
+    }
+  }
+
   return (
     <div className="section-block">
-      <section className="shutter-header">
-        <div>
+      {/* Rich Split Indian Retail Signboard Dukaan Header with Storefront Photo */}
+      <section
+        className="dukaan-signboard-header dukaan-hero-split"
+        style={{ background: identity.bandBg, color: identity.bandInk, borderBottomColor: identity.trimColor }}
+      >
+        <div className="dukaan-signboard-top">
+          <div className="dukaan-signboard-badges">
+            <span className="signboard-badge">
+              <IdentityIcon size={14} aria-hidden="true" />
+              {identity.categoryTag}
+            </span>
+            <span className="signboard-demo-pill">{identity.badgeLabel}</span>
+            <span className="signboard-demo-pill">
+              {shop.delivery_enabled ? 'Pickup & Delivery' : 'Pickup Counter'}
+            </span>
+          </div>
           <h1>{shop.name}</h1>
+          <p className="dukaan-signboard-hi hindi">{identity.hindiTag}</p>
           <p className="shutter-sub">
-            Dukaan Counter — {shop.owner_name} ({shop.address})
+            Proprietor: <strong>{shop.owner_name}</strong> · {shop.address} · {shop.phone}
           </p>
+
+          <div className="dukaan-quick-actions" style={{ marginTop: '0.85rem' }}>
+            <button type="button" className="btn-on-dark" onClick={() => onNavigate('orders')}>
+              <ReceiptText size={15} aria-hidden="true" />
+              Orders ({activeOrders.length})
+            </button>
+            <button type="button" className="btn-on-dark" onClick={() => onNavigate('inventory')}>
+              <Package size={15} aria-hidden="true" />
+              Stock
+            </button>
+            <button type="button" className="btn-on-dark" onClick={() => onNavigate('khata')}>
+              <Wallet size={15} aria-hidden="true" />
+              Bahi-Khata
+            </button>
+            <button type="button" className="btn-on-dark" onClick={() => onNavigate('assistant')}>
+              <Sparkles size={15} aria-hidden="true" />
+              Hisab &amp; Ops
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn-on-dark" onClick={() => onNavigate('inventory')}>
-            <Package size={16} aria-hidden="true" />
-            Stock ledger
+
+        <div className="dukaan-hero-photo">
+          <img
+            src="/assets/kirana-hero.jpg"
+            alt={`${shop.name} digital dukaan counter`}
+          />
+          <div className="dukaan-photo-badge">
+            <span className="stage-3d-dot" aria-hidden="true" />
+            <span>Counter Live · ~{shop.prep_time_minutes} min prep</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Hands-Free Shopkeeper Voice Command Center (Proposal -> Explicit Confirmation) */}
+      <section className="dukaan-voice-bar">
+        <div className="order-head">
+          <div>
+            <strong style={{ fontSize: '1.02rem' }}>Dukaan Voice Counter — बोलकर दुकान चलाएं</strong>
+            <p className="section-sub">
+              Check orders, update stock or price, add products, or check Udhaar — every change asks for your confirmation first.
+            </p>
+          </div>
+          <div className="chip-row">
+            {([
+              { code: 'hi-IN', label: 'हिन्दी / Hinglish' },
+              { code: 'mr-IN', label: 'मराठी' },
+              { code: 'en-IN', label: 'English' },
+            ] as const).map((lc) => (
+              <button
+                key={lc.code}
+                type="button"
+                className="chip-btn"
+                style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                aria-pressed={voiceLang === lc.code}
+                onClick={() => setVoiceLang(lc.code)}
+              >
+                {lc.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="voice-input-row">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              if (listening) {
+                stopRef.current?.();
+                setListening(false);
+                return;
+              }
+              setCmdErr('');
+              setListening(true);
+              stopRef.current = startBrowserSpeech(
+                voiceLang,
+                (t, isFinal) => {
+                  setVoiceInput(t);
+                  if (isFinal && t) {
+                    setListening(false);
+                    void interpretDukaanCommand(t);
+                  }
+                },
+                () => setListening(false),
+                (m) => setCmdErr(m)
+              );
+            }}
+          >
+            {listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+            {listening ? 'Stop mic' : 'Speak command'}
           </button>
-          <button type="button" className="btn-on-dark" onClick={() => onNavigate('assistant')}>
-            <Sparkles size={16} aria-hidden="true" />
-            Ask AI Sahayak
+          <input
+            type="text"
+            className="field-input"
+            placeholder='Try: "आटा का stock 20 kilo कर दो" or "चाय का price 150 रुपये कर दो"'
+            value={voiceInput}
+            onChange={(e) => setVoiceInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && voiceInput.trim()) void interpretDukaanCommand(voiceInput);
+            }}
+          />
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={cmdBusy || !voiceInput.trim()}
+            onClick={() => void interpretDukaanCommand(voiceInput)}
+          >
+            {cmdBusy ? 'Parsing…' : 'Preview'}
           </button>
         </div>
+
+        <div className="chip-row">
+          {SHOPKEEPER_VOICE_SAMPLES.map((sample) => (
+            <button
+              key={sample}
+              type="button"
+              className="chip-btn hindi"
+              style={{ fontSize: '0.78rem', padding: '5px 10px' }}
+              onClick={() => {
+                setVoiceInput(sample);
+                void interpretDukaanCommand(sample);
+              }}
+            >
+              “{sample}”
+            </button>
+          ))}
+        </div>
+
+        {cmdErr && <div className="notice-banner notice-error">{cmdErr}</div>}
+        {cmdSuccess && <div className="notice-banner notice-success">{cmdSuccess}</div>}
+
+        {proposal && (
+          <div className="dukaan-proposal-card">
+            <div className="order-head">
+              <div>
+                <span className="status-tag status-active">{proposal.kind.replace(/_/g, ' ')}</span>{' '}
+                <strong>{proposal.targetLabel}</strong>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary btn-compact"
+                onClick={() => speakText(proposal.spokenSummary, voiceLang)}
+              >
+                <Volume2 size={14} aria-hidden="true" />
+                Speak
+              </button>
+            </div>
+
+            <div className="proposal-diff-grid">
+              <div>
+                <span className="kpi-label">Current</span>
+                <div className="tabular" style={{ fontWeight: 600 }}>{proposal.previousValue}</div>
+              </div>
+              <div>
+                <span className="kpi-label">Proposed / Result</span>
+                <div className="tabular" style={{ fontWeight: 800, color: 'var(--color-shop)' }}>{proposal.proposedValue}</div>
+              </div>
+            </div>
+
+            <p style={{ fontSize: '0.88rem', whiteSpace: 'pre-line' }}>{proposal.expectedOutcome}</p>
+
+            {proposal.requiresConfirmation ? (
+              <div className="proposal-confirm-bar">
+                <strong className="hindi">{proposal.confirmationPrompt || 'क्या मैं यह बदलाव कर दूँ?'}</strong>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="btn-primary btn-compact"
+                    disabled={cmdBusy}
+                    onClick={() => void applyConfirmedProposal()}
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    {cmdBusy ? 'Applying…' : 'Confirm & apply'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-compact"
+                    onClick={() => setProposal(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="section-sub" style={{ fontSize: '0.75rem' }}>{proposal.engineLabel}</span>
+                <button type="button" className="btn-secondary btn-compact" onClick={() => setProposal(null)}>
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {insights && (
         <div className="kpi-grid">
-          <div className="kpi-tile">
-            <span className="kpi-label">Today gross sales</span>
+          <div className="kpi-tile kpi-accent-emerald">
+            <div className="kpi-head-row">
+              <span className="kpi-label">Today gross sales</span>
+              <IndianRupee size={16} color="var(--color-shop)" aria-hidden="true" />
+            </div>
             <span className="kpi-value tabular">{formatPaise(insights.todayGrossSalesPaise)}</span>
             <span className="kpi-foot">{insights.todayOrdersCount} order(s) today</span>
           </div>
-          <div className="kpi-tile">
-            <span className="kpi-label">Monthly gross sales</span>
+          <div className="kpi-tile kpi-accent-brass">
+            <div className="kpi-head-row">
+              <span className="kpi-label">Monthly gross sales</span>
+              <Wallet size={16} color="var(--color-brass)" aria-hidden="true" />
+            </div>
             <span className="kpi-value tabular">{formatPaise(insights.monthlyGrossSalesPaise)}</span>
             <span className="kpi-foot">Completed orders only</span>
           </div>
-          <div className="kpi-tile">
-            <span className="kpi-label">Pending approval</span>
+          <div className="kpi-tile kpi-accent-saffron">
+            <div className="kpi-head-row">
+              <span className="kpi-label">Pending approval</span>
+              <ReceiptText size={16} color="var(--color-customer)" aria-hidden="true" />
+            </div>
             <span className="kpi-value tabular">{insights.statusCounts['PENDING'] ?? 0}</span>
             <span className="kpi-foot">{preparingCount} packing, {readyCount} ready</span>
           </div>
-          <div className="kpi-tile">
-            <span className="kpi-label">Low-stock alerts</span>
+          <div className="kpi-tile kpi-accent-warning">
+            <div className="kpi-head-row">
+              <span className="kpi-label">Low-stock alerts</span>
+              <AlertTriangle size={16} color="var(--color-warning)" aria-hidden="true" />
+            </div>
             <span className="kpi-value tabular">{insights.lowStockProducts.length}</span>
             <span className="kpi-foot">Items at or below reorder</span>
           </div>
         </div>
+      )}
+
+      {insights && insights.topProducts.length > 0 && (
+        <section className="dukaan-spotlight-grid">
+          <div className="paper-panel section-block">
+            <div className="order-head">
+              <div>
+                <h3>Top Moving Staples</h3>
+                <span className="section-sub">Revenue leaders from completed orders</span>
+              </div>
+              <button type="button" className="btn-secondary btn-compact" onClick={() => onNavigate('insights')}>
+                Full Hisab
+              </button>
+            </div>
+            <TremorBarList
+              items={insights.topProducts.slice(0, 4).map((tp) => ({
+                label: `${tp.name} (${tp.unitsSold} ${tp.unit})`,
+                value: tp.revenuePaise,
+                valueText: formatPaise(tp.revenuePaise),
+              }))}
+            />
+          </div>
+
+          <div className="paper-panel section-block">
+            <div className="order-head">
+              <div>
+                <h3>Bahi-Khata &amp; Cashflow Pulse</h3>
+                <span className="section-sub">Completed sales vs recorded supplier outflow</span>
+              </div>
+              <button type="button" className="btn-secondary btn-compact" onClick={() => onNavigate('khata')}>
+                Open Khata
+              </button>
+            </div>
+            <div className="pipeline-strip">
+              <div className="pipeline-cell">
+                <span className="kpi-label">Paid sales</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem', color: 'var(--color-shop)' }}>
+                  {formatPaise(insights.paidCompletedSalesPaise)}
+                </strong>
+              </div>
+              <div className="pipeline-cell">
+                <span className="kpi-label">Unpaid / Khata</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem', color: 'var(--color-customer)' }}>
+                  {formatPaise(insights.unpaidCompletedSalesPaise)}
+                </strong>
+              </div>
+              <div className="pipeline-cell">
+                <span className="kpi-label">Supplier outflow</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem' }}>
+                  {formatPaise(insights.recordedOutflowPaise)}
+                </strong>
+              </div>
+              <div className="pipeline-cell">
+                <span className="kpi-label">Active grahak</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem' }}>
+                  {insights.totalCustomers}
+                </strong>
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       {insights && insights.lowStockProducts.length > 0 && (
@@ -998,38 +1369,58 @@ export function ShopkeeperInventoryView({
   );
 }
 
-/* ==================== VOICE-ENABLED AI SAHAYAK ==================== */
+/* ==================== STRUCTURED SHOP-OPERATIONS COMMAND CENTER (AI SAHAYAK) ==================== */
+type OpsLens = 'low_stock' | 'orders' | 'sales' | 'top_products';
+
 export function ShopkeeperAssistantView({
   shopId,
   insights,
+  onNavigate,
+  onReloadShop,
 }: {
   shopId: string;
   insights: ShopInsights | null;
+  onNavigate: (tab: string) => void;
+  onReloadShop: () => Promise<void>;
 }) {
-  const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([
-    {
-      role: 'assistant',
-      text: 'नमस्ते! मैं BolKirana सहायक हूँ। आज के orders, कम stock, बिक्री या कल के restock के बारे में बोलकर या टाइप करके पूछें।',
-    },
-  ]);
+  const [activeLens, setActiveLens] = useState<OpsLens>('low_stock');
   const [input, setInput] = useState('');
   const [listening, setListening] = useState(false);
   const [sending, setSending] = useState(false);
-  const [ttsOn, setTtsOn] = useState(true);
+  const [ttsOn, setTtsOn] = useState(false);
   const [voiceLang, setVoiceLang] = useState<'mr-IN' | 'hi-IN' | 'en-IN'>('hi-IN');
+  const [lastQuery, setLastQuery] = useState('');
+  const [lastReply, setLastReply] = useState('');
+  const [recentCommands, setRecentCommands] = useState<Array<{ query: string; time: string }>>([]);
+  const [restockTarget, setRestockTarget] = useState<{ id: string; name: string; unit: string; available: number } | null>(null);
+  const [restocking, setRestocking] = useState(false);
+  const [actionBanner, setActionBanner] = useState('');
   const stopRef = useRef<(() => void) | null>(null);
 
-  const suggestions = [
-    'Aaj ke orders batao',
-    'Kaunsa stock kam hai?',
-    'Monthly sales aur expenses',
-    'Top selling products',
-  ];
+  function inferLensFromQuery(q: string): OpsLens {
+    const lower = q.toLowerCase();
+    if (lower.includes('stock') || lower.includes('स्टॉक') || lower.includes('kam') || lower.includes('restock') || lower.includes('कमी')) {
+      return 'low_stock';
+    }
+    if (lower.includes('order') || lower.includes('ऑर्डर') || lower.includes('pending')) {
+      return 'orders';
+    }
+    if (lower.includes('top') || lower.includes('popular') || lower.includes('bika') || lower.includes('ज्यादा')) {
+      return 'top_products';
+    }
+    if (lower.includes('sale') || lower.includes('expense') || lower.includes('बिक्री') || lower.includes('खर्च') || lower.includes('khata')) {
+      return 'sales';
+    }
+    return activeLens;
+  }
 
-  async function ask(q: string) {
+  async function runOpsQuery(q: string, forcedLens?: OpsLens) {
     if (!q.trim() || sending) return;
     setSending(true);
-    setMessages((prev) => [...prev, { role: 'user', text: q }]);
+    setActionBanner('');
+    const targetLens = forcedLens ?? inferLensFromQuery(q);
+    setActiveLens(targetLens);
+    setLastQuery(q);
     setInput('');
     try {
       const res = await apiRequest<{ reply: string }>(`/api/shops/${shopId}/assistant`, {
@@ -1037,87 +1428,102 @@ export function ShopkeeperAssistantView({
         role: 'SHOPKEEPER',
         body: JSON.stringify({ question: q }),
       });
-      setMessages((prev) => [...prev, { role: 'assistant', text: res.reply }]);
+      setLastReply(res.reply);
+      setRecentCommands((prev) => [
+        { query: q, time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) },
+        ...prev.slice(0, 4),
+      ]);
       if (ttsOn) speakText(res.reply, voiceLang);
     } catch (e) {
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', text: e instanceof Error ? e.message : 'Assistant error' },
-      ]);
+      setLastReply(e instanceof Error ? e.message : 'Could not run operational query');
     } finally {
       setSending(false);
     }
   }
 
+  async function confirmQuickRestock() {
+    if (!restockTarget || restocking) return;
+    setRestocking(true);
+    try {
+      await apiRequest(`/api/products/${restockTarget.id}/stock-adjustments`, {
+        method: 'POST',
+        role: 'SHOPKEEPER',
+        body: JSON.stringify({ action: 'ADD', quantity: 10, note: 'Restocked from Sahayak Command Center' }),
+      });
+      setActionBanner(`Added +10 ${restockTarget.unit} to ${restockTarget.name} and logged in inventory movements.`);
+      setRestockTarget(null);
+      await onReloadShop();
+    } finally {
+      setRestocking(false);
+    }
+  }
+
+  const lenses: Array<{ id: OpsLens; title: string; query: string; metric: string }> = [
+    {
+      id: 'low_stock',
+      title: 'Low-stock restock',
+      query: 'आज कौनसा stock कम है?',
+      metric: insights ? `${insights.lowStockProducts.length} item(s) low` : 'Check stock',
+    },
+    {
+      id: 'orders',
+      title: "Today's order queue",
+      query: 'Aaj ke orders batao',
+      metric: insights ? `${insights.todayOrdersCount} today (${insights.statusCounts['PENDING'] ?? 0} pending)` : 'Queue',
+    },
+    {
+      id: 'sales',
+      title: 'Sales & khata outflow',
+      query: 'Monthly sales aur expenses batao',
+      metric: insights ? formatPaise(insights.monthlyGrossSalesPaise) : 'Ledger',
+    },
+    {
+      id: 'top_products',
+      title: 'Top moving staples',
+      query: 'Top selling products batao',
+      metric: insights ? `${insights.topProducts.length} ranked` : 'Top items',
+    },
+  ];
+
   return (
     <div className="section-block">
       <div className="section-header">
         <div>
-          <h2>AI Sahayak — Dukaan Advisor</h2>
-          <p className="section-sub">Voice-enabled shop assistant grounded strictly in your live SQLite ledger</p>
+          <h2>Shop Operations Command Center</h2>
+          <p className="section-sub">
+            Structured voice and text queries connected to your live store orders, stock, and khata records
+          </p>
         </div>
         <div className="chip-row">
           <button type="button" className="chip-btn" aria-pressed={voiceLang === 'mr-IN'} onClick={() => setVoiceLang('mr-IN')}>
             मराठी
           </button>
           <button type="button" className="chip-btn" aria-pressed={voiceLang === 'hi-IN'} onClick={() => setVoiceLang('hi-IN')}>
-            Hindi
+            हिन्दी
+          </button>
+          <button type="button" className="chip-btn" aria-pressed={voiceLang === 'en-IN'} onClick={() => setVoiceLang('en-IN')}>
+            English
           </button>
           <button type="button" className="chip-btn" aria-pressed={ttsOn} onClick={() => setTtsOn((v) => !v)}>
             <Volume2 size={14} aria-hidden="true" style={{ marginRight: '5px', verticalAlign: 'middle' }} />
-            Speak reply {ttsOn ? 'on' : 'off'}
+            Speak summary {ttsOn ? 'on' : 'off'}
           </button>
         </div>
       </div>
 
-      {insights && (
-        <div className="kpi-grid">
-          <div className="kpi-tile">
-            <span className="kpi-label">Orders today</span>
-            <span className="kpi-value tabular">{insights.todayOrdersCount}</span>
-          </div>
-          <div className="kpi-tile">
-            <span className="kpi-label">Low-stock items</span>
-            <span className="kpi-value tabular">{insights.lowStockProducts.length}</span>
-          </div>
-          <div className="kpi-tile">
-            <span className="kpi-label">Monthly gross sales</span>
-            <span className="kpi-value tabular">{formatPaise(insights.monthlyGrossSalesPaise)}</span>
-          </div>
-        </div>
-      )}
-
-      <div className="chip-row">
-        {suggestions.map((s) => (
-          <button key={s} type="button" className="chip-btn" onClick={() => void ask(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
-
-      <div className="paper-panel section-block">
-        {messages.map((m, idx) => (
-          <div
-            key={idx}
-            className={m.role === 'assistant' ? 'assistant-reply hindi' : 'well-panel hindi'}
-            style={{ whiteSpace: 'pre-line', padding: '0.85rem 1rem' }}
-          >
-            <strong>{m.role === 'assistant' ? 'BolKirana Sahayak' : 'Shopkeeper'}</strong>
-            <div style={{ marginTop: '4px' }}>{m.text}</div>
-          </div>
-        ))}
-
+      {/* Prominent Voice / Text Command Bar */}
+      <section className="ops-command-shell">
         <form
           style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}
           onSubmit={(e) => {
             e.preventDefault();
-            void ask(input);
+            void runOpsQuery(input);
           }}
         >
           <button
             type="button"
             className="btn-secondary"
-            aria-label={listening ? 'Stop voice question' : 'Speak question to AI Sahayak'}
+            aria-label={listening ? 'Stop voice command' : 'Speak shop command'}
             onClick={() => {
               if (listening) {
                 stopRef.current?.();
@@ -1131,7 +1537,7 @@ export function ShopkeeperAssistantView({
                   setInput(t);
                   if (isFinal && t) {
                     setListening(false);
-                    void ask(t);
+                    void runOpsQuery(t);
                   }
                 },
                 () => setListening(false),
@@ -1140,20 +1546,204 @@ export function ShopkeeperAssistantView({
             }}
           >
             {listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+            {listening ? 'Stop' : 'Speak'}
           </button>
           <input
             className="field-input"
-            style={{ flex: '1 1 220px' }}
-            placeholder="Ask in Hindi, Hinglish, or English..."
+            style={{ flex: '1 1 240px' }}
+            placeholder='Ask an operational question: "आज कौनसा stock कम है?" or "Aaj ke orders batao"'
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
           <button type="submit" className="btn-primary" disabled={sending || !input.trim()}>
             <Send size={15} aria-hidden="true" />
-            Ask
+            {sending ? 'Querying...' : 'Run query'}
           </button>
         </form>
+
+        <div className="ops-lens-grid" role="group" aria-label="Operational quick reports">
+          {lenses.map((lens) => (
+            <button
+              key={lens.id}
+              type="button"
+              className="ops-lens-btn"
+              aria-pressed={activeLens === lens.id}
+              onClick={() => void runOpsQuery(lens.query, lens.id)}
+            >
+              <strong style={{ fontSize: '0.9rem' }}>{lens.title}</strong>
+              <span className="section-sub tabular" style={{ fontSize: '0.8rem' }}>
+                {lens.metric}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {actionBanner && <div className="notice-banner notice-success">{actionBanner}</div>}
+
+      {/* Structured Operational Result Panel (replaces chat bubbles) */}
+      {insights && (
+        <section className="paper-panel section-block">
+          {activeLens === 'low_stock' && (
+            <>
+              <div className="order-head">
+                <div>
+                  <h3>Low-stock restock report</h3>
+                  <p className="section-sub">Products at or below reorder threshold in your SQLite inventory</p>
+                </div>
+                <button type="button" className="btn-secondary btn-compact" onClick={() => onNavigate('inventory')}>
+                  Full stock table
+                </button>
+              </div>
+              {insights.lowStockProducts.length === 0 ? (
+                <div className="well-panel">All products are currently above their reorder thresholds.</div>
+              ) : (
+                <ul className="order-items-list">
+                  {insights.lowStockProducts.map((item) => (
+                    <li key={item.id} style={{ alignItems: 'center', padding: '6px 0' }}>
+                      <div>
+                        <strong>{item.name}</strong>{' '}
+                        <span className="section-sub hindi">({item.localName})</span>
+                        <div className="section-sub tabular">
+                          Available: <strong>{item.available} {item.unit}</strong> · Reorder at {item.threshold} {item.unit}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary btn-compact"
+                        onClick={() => setRestockTarget(item)}
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                        Restock +10 {item.unit}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+
+          {activeLens === 'orders' && (
+            <>
+              <div className="order-head">
+                <div>
+                  <h3>Today&apos;s order breakdown</h3>
+                  <p className="section-sub">Live status counts from your orders table</p>
+                </div>
+                <button type="button" className="btn-primary btn-compact" onClick={() => onNavigate('orders')}>
+                  Process orders inbox
+                </button>
+              </div>
+              <div className="pipeline-strip">
+                {[
+                  ['Pending', insights.statusCounts['PENDING'] ?? 0],
+                  ['Accepted', insights.statusCounts['ACCEPTED'] ?? 0],
+                  ['Packing', insights.statusCounts['PREPARING'] ?? 0],
+                  ['Ready', insights.statusCounts['READY_FOR_PICKUP'] ?? 0],
+                  ['Delivery', insights.statusCounts['OUT_FOR_DELIVERY'] ?? 0],
+                  ['Completed', insights.statusCounts['COMPLETED'] ?? 0],
+                ].map(([label, count]) => (
+                  <div key={String(label)} className="pipeline-cell">
+                    <span className="kpi-label">{label}</span>
+                    <strong className="tabular" style={{ fontSize: '1.3rem', fontFamily: 'var(--font-display)' }}>
+                      {count}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {activeLens === 'sales' && (
+            <>
+              <div className="order-head">
+                <div>
+                  <h3>Gross sales vs recorded khata outflow</h3>
+                  <p className="section-sub">Live SQLite aggregates</p>
+                </div>
+                <button type="button" className="btn-secondary btn-compact" onClick={() => onNavigate('khata')}>
+                  Open Khata
+                </button>
+              </div>
+              <TremorBarList
+                tone="shop"
+                items={[
+                  {
+                    label: 'Monthly gross sales (completed orders)',
+                    sublabel: `Paid ${formatPaise(insights.paidCompletedSalesPaise)}`,
+                    value: insights.monthlyGrossSalesPaise,
+                    valueText: formatPaise(insights.monthlyGrossSalesPaise),
+                  },
+                  {
+                    label: 'Recorded outflow (expenses + supplier bills)',
+                    value: insights.recordedOutflowPaise,
+                    valueText: formatPaise(insights.recordedOutflowPaise),
+                  },
+                ]}
+              />
+              <p className="notice-banner">{insights.grossSalesDisclaimer}</p>
+            </>
+          )}
+
+          {activeLens === 'top_products' && (
+            <>
+              <h3>Top moving staples (completed orders)</h3>
+              {insights.topProducts.length === 0 ? (
+                <div className="well-panel">No completed orders recorded yet.</div>
+              ) : (
+                <TremorBarList
+                  tone="customer"
+                  items={insights.topProducts.slice(0, 6).map((p) => ({
+                    label: p.name,
+                    sublabel: `${p.unitsSold} ${p.unit} sold`,
+                    value: p.revenuePaise,
+                    valueText: formatPaise(p.revenuePaise),
+                  }))}
+                />
+              )}
+            </>
+          )}
+
+          {lastReply && (
+            <div className="status-summary-box hindi" style={{ whiteSpace: 'pre-line' }}>
+              <strong>Live summary{lastQuery ? ` for “${lastQuery}”` : ''}:</strong>
+              <div style={{ marginTop: '4px' }}>{lastReply}</div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {recentCommands.length > 0 && (
+        <div className="chip-row" aria-label="Recent operational queries">
+          <span className="section-sub" style={{ alignSelf: 'center' }}>Recent:</span>
+          {recentCommands.map((rc, i) => (
+            <button key={`${rc.query}-${i}`} type="button" className="chip-btn" onClick={() => void runOpsQuery(rc.query)}>
+              {rc.query} ({rc.time})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Honest AI Capability Status Strip */}
+      <div className="ops-honesty-strip">
+        <span>
+          <strong>Active engine:</strong> Live SQLite operational aggregates + deterministic Marathi/Hindi/English NLP.
+        </span>
+        <span>
+          <strong>Planned:</strong> Automated demand forecasting &amp; supplier auto-drafts (not yet active).
+        </span>
       </div>
+
+      {restockTarget && (
+        <ConfirmDialog
+          title={`Confirm restock for ${restockTarget.name}?`}
+          description={`Add +10 ${restockTarget.unit} to ${restockTarget.name} (currently ${restockTarget.available} ${restockTarget.unit} available) and record an inventory movement.`}
+          confirmLabel="Confirm & add stock"
+          busy={restocking}
+          onCancel={() => setRestockTarget(null)}
+          onConfirm={() => void confirmQuickRestock()}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,131 @@
+import type { ExpoConfig, ConfigContext } from 'expo/config';
+import { withAndroidManifest, withDangerousMod, type ConfigPlugin } from 'expo/config-plugins';
+
+declare function require(moduleName: string): {
+  mkdirSync: (p: string, opts: { recursive: boolean }) => void;
+  writeFileSync: (p: string, content: string, encoding: string) => void;
+  join: (...parts: string[]) => string;
+};
+const fs = require('node:fs');
+const path = require('node:path');
+
+const variant = (process.env.APP_VARIANT || 'customer').toLowerCase() === 'shopkeeper'
+  ? 'shopkeeper'
+  : 'customer';
+
+const isShopkeeper = variant === 'shopkeeper';
+const allowLanCleartext = (process.env.BOLKIRANA_ALLOW_LAN_CLEARTEXT ?? 'true').toLowerCase() !== 'false';
+
+/**
+ * Configures Android's network_security_config.xml and manifest flags.
+ * Controlled local/LAN HTTP testing is enabled only when BOLKIRANA_ALLOW_LAN_CLEARTEXT !== 'false'
+ * (fictional hackathon demo data only); production builds set BOLKIRANA_ALLOW_LAN_CLEARTEXT=false
+ * to enforce HTTPS-only transport.
+ */
+const withNetworkSecurityPolicy: ConfigPlugin = (cfg) => {
+  const withXml = withDangerousMod(cfg, [
+    'android',
+    async (mod) => {
+      const xmlDir = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'xml');
+      fs.mkdirSync(xmlDir, { recursive: true });
+      const xmlContent = allowLanCleartext
+        ? `<?xml version="1.0" encoding="utf-8"?>
+<!-- Controlled local/LAN demo policy only; do not send real PII/financial data over HTTP. Set BOLKIRANA_ALLOW_LAN_CLEARTEXT=false for HTTPS-only production builds. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="true">10.0.2.2</domain>
+    <domain includeSubdomains="true">localhost</domain>
+    <domain includeSubdomains="true">127.0.0.1</domain>
+  </domain-config>
+</network-security-config>
+`
+        : `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
+`;
+      fs.writeFileSync(path.join(xmlDir, 'network_security_config.xml'), xmlContent, 'utf8');
+      return mod;
+    },
+  ]);
+
+  return withAndroidManifest(withXml, (mod) => {
+    const app = mod.modResults.manifest.application?.[0];
+    if (app && app.$) {
+      app.$['android:usesCleartextTraffic'] = allowLanCleartext ? 'true' : 'false';
+      app.$['android:networkSecurityConfig'] = '@xml/network_security_config';
+    }
+    return mod;
+  });
+};
+
+export default ({ config }: ConfigContext): ExpoConfig => {
+  const base: ExpoConfig = {
+    ...config,
+    name: isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana',
+    slug: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana-customer',
+    scheme: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana',
+    version: '1.0.1',
+    orientation: 'portrait',
+    userInterfaceStyle: 'light',
+    icon: './assets/bolkirana-mark.jpg',
+    extra: {
+      appVariant: variant,
+      defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
+      lockRole: true,
+      apiUrl: process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000',
+      suggestedLanUrl: process.env.EXPO_PUBLIC_LAN_API_URL || '',
+      allowLanCleartext,
+    },
+    android: {
+      package: isShopkeeper
+        ? 'com.askcoder15.bolkirana.shopkeeper'
+        : 'com.askcoder15.bolkirana.customer',
+      versionCode: 2,
+      icon: './assets/bolkirana-mark.jpg',
+      adaptiveIcon: {
+        foregroundImage: './assets/bolkirana-mark.jpg',
+        backgroundColor: isShopkeeper ? '#0F5438' : '#C84312',
+      },
+      permissions: [
+        'android.permission.RECORD_AUDIO',
+        'android.permission.INTERNET',
+      ],
+    },
+    ios: {
+      bundleIdentifier: isShopkeeper
+        ? 'com.askcoder15.bolkirana.shopkeeper'
+        : 'com.askcoder15.bolkirana.customer',
+      supportsTablet: true,
+      infoPlist: {
+        NSMicrophoneUsageDescription:
+          'BolKirana uses your microphone to understand spoken grocery orders and dukaan commands in 7 Indian languages.',
+        NSSpeechRecognitionUsageDescription:
+          'BolKirana converts spoken grocery lists and shopkeeper commands into validated actions.',
+      },
+    },
+    plugins: [
+      'expo-router',
+      [
+        'expo-speech-recognition',
+        {
+          microphonePermission:
+            'Allow BolKirana to use the microphone for voice grocery ordering and dukaan operations.',
+          speechRecognitionPermission:
+            'Allow BolKirana to recognize Hindi, Marathi, Tamil, Telugu, Kannada, Malayalam, and English speech.',
+        },
+      ],
+    ],
+  };
+
+  return withNetworkSecurityPolicy(base);
+};
