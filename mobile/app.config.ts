@@ -14,7 +14,13 @@ const variant = (process.env.APP_VARIANT || 'customer').toLowerCase() === 'shopk
   : 'customer';
 
 const isShopkeeper = variant === 'shopkeeper';
-const allowLanCleartext = (process.env.BOLKIRANA_ALLOW_LAN_CLEARTEXT ?? 'true').toLowerCase() !== 'false';
+const backendMode = (process.env.EXPO_PUBLIC_BACKEND_MODE || 'firebase').toLowerCase() === 'express'
+  ? 'express'
+  : 'firebase';
+const allowLanCleartext =
+  process.env.BOLKIRANA_ALLOW_LAN_CLEARTEXT !== undefined
+    ? process.env.BOLKIRANA_ALLOW_LAN_CLEARTEXT.toLowerCase() !== 'false'
+    : backendMode === 'express';
 
 /**
  * Configures Android's network_security_config.xml and manifest flags.
@@ -74,7 +80,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     name: isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana',
     slug: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana-customer',
     scheme: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana',
-    version: '1.0.1',
+    version: '1.1.0',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
     icon: './assets/bolkirana-mark.jpg',
@@ -82,15 +88,24 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       appVariant: variant,
       defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
       lockRole: true,
+      backendMode,
       apiUrl: process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000',
       suggestedLanUrl: process.env.EXPO_PUBLIC_LAN_API_URL || '',
       allowLanCleartext,
+      firebase: {
+        apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
+        authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || '',
+        projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || '',
+        storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || '',
+        messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '',
+        appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
+      },
     },
     android: {
       package: isShopkeeper
         ? 'com.askcoder15.bolkirana.shopkeeper'
         : 'com.askcoder15.bolkirana.customer',
-      versionCode: 2,
+      versionCode: 3,
       icon: './assets/bolkirana-mark.jpg',
       adaptiveIcon: {
         foregroundImage: './assets/bolkirana-mark.jpg',

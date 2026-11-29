@@ -1,6 +1,17 @@
 # BolKirana — Native Android-First Mobile App (Expo SDK 58)
 
-Standalone React Native + Expo SDK 58 + Expo Router v58 + TypeScript + React Native Reanimated v4 application under `mobile/` connecting to the exact same BolKirana Express + SQLite backend.
+Standalone React Native + Expo SDK 58 + Expo Router v58 + TypeScript + React Native Reanimated v4 application under `mobile/`.
+
+## Dual Backend Mode Support (`v1.1.0`)
+
+BolKirana Mobile supports two strictly isolated backend modes (never mixed in a single session or transaction):
+
+1. **Firebase Spark Mode (Default — `EXPO_PUBLIC_BACKEND_MODE=firebase`):**
+   - Connects directly over HTTPS to Firebase project `bolkirana-market-2026` (same backend as `https://bolkirana-market-2026.web.app`).
+   - Uses Firebase Email/Password Auth with persistent React Native storage (`expo-file-system`), role-locked Customer vs Shopkeeper authentication, real-time Firestore `onSnapshot` sync (`stores`, `products`, `orders`, `receipts`, `customer_responses`, `payments`, `order_events`, `notifications`, `udhaar_ledger`), and `BOLKIRANA_ALLOW_LAN_CLEARTEXT=false` (HTTPS only).
+   - Configure public client variables in `mobile/.env` (see `mobile/.env.example`; never commit `.env`).
+2. **Express + SQLite Mode (`EXPO_PUBLIC_BACKEND_MODE=express`):**
+   - Preserves backward compatibility with the local Express + SQLite Docker backend (`http://10.0.2.2:3000` on emulator or LAN IP on controlled demo Wi-Fi with `BOLKIRANA_ALLOW_LAN_CLEARTEXT=true`).
 
 ## Architecture & Speech Stack
 

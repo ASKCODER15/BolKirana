@@ -5,6 +5,14 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-spe
 import { Mic, MicOff, Volume2, Check, X, Sparkles, Plus, Minus, Trash2 } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type FulfillmentType, type Order } from '../../src/api';
+import {
+  createMobileFirebaseOrder,
+  matchMobileVoiceTranscript,
+  updateMobileFirebaseProduct,
+  type MobileFirebaseOrder,
+  type MobilePaymentMethod,
+} from '../../src/firebaseService';
+import { OrderWorkflowModal } from '../../src/components/OrderWorkflowModal';
 import { COLORS, RADIUS, SPACING } from '../../src/theme';
 
 const VOICE_LANGS = [
@@ -62,18 +70,23 @@ interface ShopkeeperProposal {
 
 export default function SpeakOrOrdersInboxScreen() {
   const {
+    firebaseReady,
+    authUser,
     apiUrl,
     role,
     customer,
     selectedShopId,
     shopkeeperShopId,
     shops,
+    firebaseStores,
     products,
+    shopProducts,
     cart,
     updateCart,
     removeFromCart,
     setCartItems,
     shopOrders,
+    firebaseOrders,
     refreshAll,
   } = useBolKirana();
 
@@ -88,10 +101,12 @@ export default function SpeakOrOrdersInboxScreen() {
   const [unmatchedItems, setUnmatchedItems] = useState<string[]>([]);
   const [fulfillment, setFulfillment] = useState<FulfillmentType>('PICKUP');
   const [paymentMethod, setPaymentMethod] = useState('Pay at Pickup (Demo)');
+  const [fbPayMethod, setFbPayMethod] = useState<MobilePaymentMethod>('PAY_AT_PICKUP');
   const [orderFilter, setOrderFilter] = useState('ALL');
   const [busy, setBusy] = useState(false);
   const [shopCmdText, setShopCmdText] = useState('');
   const [shopProposal, setShopProposal] = useState<ShopkeeperProposal | null>(null);
+  const [selectedFbOrder, setSelectedFbOrder] = useState<MobileFirebaseOrder | null>(null);
 
   useEffect(() => {
     try {
@@ -153,6 +168,75 @@ export default function SpeakOrOrdersInboxScreen() {
     if (!text.trim()) return;
     setBusy(true);
     try {
+      if (firebaseReady) {
+        const lower = text.toLowerCase();
+        const numMatch = text.match(/(\d+(?:\.\d+)?)/);
+        const numVal = numMatch ? Number(numMatch[1]) : null;
+        if (lower.includes('order') || lower.includes('ऑर्डर') || lower.includes('कितने')) {
+          const pending = firebaseOrders.filter((o) =>
+            ['PENDING_STORE_REVIEW', 'AWAITING_CUSTOMER_CONFIRMATION'].includes(o.status)
+          ).length;
+          const summary = `Total ${firebaseOrders.length} orders in your store, ${pending} awaiting review or confirmation.`;
+          setShopProposal({
+            kind: 'SUMMARY',
+            requiresConfirmation: false,
+            confirmationPrompt: '',
+            targetLabel: 'Store Orders Summary',
+            previousValue: `${firebaseOrders.length} total`,
+            proposedValue: `${pending} pending`,
+            expectedOutcome: summary,
+            spokenSummary: summary,
+            payload: {},
+          });
+          Speech.speak(summary, { language: lang });
+          return;
+        }
+        const matchedProd = shopProducts.find(
+          (p) =>
+            lower.includes(p.name.toLowerCase()) ||
+            lower.includes(p.local_name.toLowerCase()) ||
+            p.name
+              .toLowerCase()
+              .split(/\s+/)
+              .some((w) => w.length >= 3 && lower.includes(w))
+        );
+        if (matchedProd && numVal !== null && (lower.includes('price') || lower.includes('rate') || lower.includes('रुपये') || lower.includes('₹'))) {
+          const nextPaise = Math.round(numVal * 100);
+          const summary = `Update ${matchedProd.name} price from ${formatPaise(matchedProd.price_paise)} to ${formatPaise(nextPaise)}. Confirm to save.`;
+          setShopProposal({
+            kind: 'PRICE_UPDATE',
+            requiresConfirmation: true,
+            confirmationPrompt: summary,
+            targetLabel: `Price Update: ${matchedProd.name}`,
+            previousValue: formatPaise(matchedProd.price_paise),
+            proposedValue: formatPaise(nextPaise),
+            expectedOutcome: `Updates live Firestore shelf price for ${matchedProd.name}.`,
+            spokenSummary: summary,
+            payload: { productId: matchedProd.id, price_paise: nextPaise },
+          });
+          Speech.speak(summary, { language: lang });
+          return;
+        }
+        if (matchedProd && numVal !== null) {
+          const summary = `Set ${matchedProd.name} stock from ${matchedProd.stock_quantity} to ${numVal} ${matchedProd.unit}. Confirm to save.`;
+          setShopProposal({
+            kind: 'STOCK_ADJUSTMENT',
+            requiresConfirmation: true,
+            confirmationPrompt: summary,
+            targetLabel: `Stock Update: ${matchedProd.name}`,
+            previousValue: `${matchedProd.stock_quantity} ${matchedProd.unit}`,
+            proposedValue: `${numVal} ${matchedProd.unit}`,
+            expectedOutcome: `Updates live Firestore inventory for ${matchedProd.name}.`,
+            spokenSummary: summary,
+            payload: { productId: matchedProd.id, quantity: numVal },
+          });
+          Speech.speak(summary, { language: lang });
+          return;
+        }
+        Alert.alert('Command Notice', 'Say a product name with a stock or price number, or ask how many orders arrived.');
+        return;
+      }
+
       const res = await apiFetch<ShopkeeperProposal>(apiUrl, '/api/voice/interpret-shopkeeper-command', {
         method: 'POST',
         role: 'SHOPKEEPER',
@@ -172,6 +256,18 @@ export default function SpeakOrOrdersInboxScreen() {
     setBusy(true);
     try {
       const p = shopProposal.payload;
+      if (firebaseReady) {
+        if (shopProposal.kind === 'STOCK_ADJUSTMENT' && p.productId) {
+          await updateMobileFirebaseProduct(String(p.productId), { stockQuantity: Number(p.quantity) });
+        } else if (shopProposal.kind === 'PRICE_UPDATE' && p.productId) {
+          await updateMobileFirebaseProduct(String(p.productId), { pricePaise: Number(p.price_paise) });
+        }
+        setShopProposal(null);
+        setShopCmdText('');
+        Alert.alert('Updated', 'Confirmed change applied to your live Firestore dukaan.');
+        return;
+      }
+
       if (shopProposal.kind === 'STOCK_ADJUSTMENT' && p.productId) {
         await apiFetch(apiUrl, `/api/products/${String(p.productId)}/stock-adjustments`, {
           method: 'POST',
@@ -310,7 +406,10 @@ export default function SpeakOrOrdersInboxScreen() {
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowGap}>
-          {['ALL', 'PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED'].map((st) => (
+          {(firebaseReady
+            ? ['ALL', 'PENDING_STORE_REVIEW', 'AWAITING_CUSTOMER_CONFIRMATION', 'PROPOSAL_SENT', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED']
+            : ['ALL', 'PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED']
+          ).map((st) => (
             <Pressable
               key={st}
               style={[styles.outlineBtn, orderFilter === st && { backgroundColor: COLORS.shop, borderColor: COLORS.shop }]}
@@ -342,33 +441,48 @@ export default function SpeakOrOrdersInboxScreen() {
                 </Text>
               ))}
               <View style={[styles.rowGap, { marginTop: 10, flexWrap: 'wrap' }]}>
-                {next && (
+                {firebaseReady ? (
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: COLORS.shop }]}
-                    onPress={() => void advance(ord.id, next.status)}
+                    onPress={() => {
+                      const found = firebaseOrders.find((f) => f.id === ord.id);
+                      if (found) setSelectedFbOrder(found);
+                    }}
                   >
                     <Check size={14} color="#FFFFFF" />
-                    <Text style={styles.actionBtnText}>{next.label}</Text>
+                    <Text style={styles.actionBtnText}>Review / Receipt / Pay</Text>
                   </Pressable>
-                )}
-                {!isPaid && ord.status !== 'REJECTED' && ord.status !== 'CANCELLED' && (
-                  <Pressable style={styles.outlineBtn} onPress={() => void markPaid(ord.id)}>
-                    <Text style={styles.outlineText}>Mark paid</Text>
-                  </Pressable>
-                )}
-                {ord.status === 'PENDING' && (
-                  <Pressable
-                    style={styles.dangerBtn}
-                    onPress={() =>
-                      Alert.alert('Reject Order?', `Reject ${ord.order_number}?`, [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Reject', style: 'destructive', onPress: () => void advance(ord.id, 'REJECTED') },
-                      ])
-                    }
-                  >
-                    <X size={14} color={COLORS.danger} />
-                    <Text style={{ color: COLORS.danger, fontWeight: '700', fontSize: 13 }}>Reject</Text>
-                  </Pressable>
+                ) : (
+                  <>
+                    {next && (
+                      <Pressable
+                        style={[styles.actionBtn, { backgroundColor: COLORS.shop }]}
+                        onPress={() => void advance(ord.id, next.status)}
+                      >
+                        <Check size={14} color="#FFFFFF" />
+                        <Text style={styles.actionBtnText}>{next.label}</Text>
+                      </Pressable>
+                    )}
+                    {!isPaid && ord.status !== 'REJECTED' && ord.status !== 'CANCELLED' && (
+                      <Pressable style={styles.outlineBtn} onPress={() => void markPaid(ord.id)}>
+                        <Text style={styles.outlineText}>Mark paid</Text>
+                      </Pressable>
+                    )}
+                    {ord.status === 'PENDING' && (
+                      <Pressable
+                        style={styles.dangerBtn}
+                        onPress={() =>
+                          Alert.alert('Reject Order?', `Reject ${ord.order_number}?`, [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Reject', style: 'destructive', onPress: () => void advance(ord.id, 'REJECTED') },
+                          ])
+                        }
+                      >
+                        <X size={14} color={COLORS.danger} />
+                        <Text style={{ color: COLORS.danger, fontWeight: '700', fontSize: 13 }}>Reject</Text>
+                      </Pressable>
+                    )}
+                  </>
                 )}
                 <Pressable style={styles.outlineBtn} onPress={() => speakOrder(ord)}>
                   <Volume2 size={14} color={COLORS.ink} />
@@ -378,6 +492,12 @@ export default function SpeakOrOrdersInboxScreen() {
             </View>
           );
         })}
+        <OrderWorkflowModal
+          visible={Boolean(selectedFbOrder)}
+          order={selectedFbOrder ? firebaseOrders.find((f) => f.id === selectedFbOrder.id) ?? selectedFbOrder : null}
+          authUser={authUser}
+          onClose={() => setSelectedFbOrder(null)}
+        />
       </ScrollView>
     );
   }
@@ -388,6 +508,39 @@ export default function SpeakOrOrdersInboxScreen() {
     setSemanticNotes([]);
     setUnmatchedItems([]);
     try {
+      if (firebaseReady) {
+        const res = matchMobileVoiceTranscript(text, products);
+        setSemanticNotes(res.semanticNotes);
+        setUnmatchedItems(res.unmatchedItems);
+        if (/deliver|ghar|home|घर/i.test(text)) setFulfillment('DELIVERY');
+
+        const byId = new Map(products.map((p) => [p.id, p]));
+        const merged = new Map(cart.map((c) => [c.product.id, c]));
+        for (const m of res.matchedItems) {
+          const prod = byId.get(m.productId);
+          if (!prod) continue;
+          const prev = merged.get(prod.id)?.quantity ?? 0;
+          merged.set(prod.id, { product: prod, quantity: Math.min(prod.available_quantity, prev + m.quantity) });
+        }
+        const nextCart = Array.from(merged.values());
+        setCartItems(nextCart);
+        setStatusNote(
+          res.matchedItems.length > 0
+            ? `Matched ${res.matchedItems.length} item(s) against live Firestore shelf prices.`
+            : 'No products matched in the selected store.'
+        );
+        if (nextCart.length > 0) {
+          const shopName = shops.find((s) => s.id === selectedShopId)?.name ?? 'your kirana store';
+          const itemsStr = nextCart.map((c) => `${c.quantity} ${c.product.unit} ${c.product.name}`).join(', ');
+          const total = nextCart.reduce((s, c) => s + Math.round(c.quantity * c.product.price_paise), 0);
+          Speech.speak(
+            `${shopName} se aapka order: ${itemsStr}. Total ${formatPaise(total)}. Kya main ye order shopkeeper ko bhej doon?`,
+            { language: lang }
+          );
+        }
+        return;
+      }
+
       const res = await apiFetch<{
         matchedItems: Array<{ productId: string; quantity: number }>;
         unmatchedItems?: string[];
@@ -434,6 +587,26 @@ export default function SpeakOrOrdersInboxScreen() {
     if (cart.length === 0 || busy) return;
     setBusy(true);
     try {
+      if (firebaseReady && authUser) {
+        const fbStore = firebaseStores.find((s) => s.id === selectedShopId);
+        if (!fbStore) throw new Error('Selected store is still syncing.');
+        const created = await createMobileFirebaseOrder(authUser, fbStore, {
+          items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity })),
+          fulfillmentType: fulfillment,
+          paymentMethod: fbPayMethod,
+          deliveryAddress: customer?.delivery_address || authUser.deliveryAddress || 'Neighbourhood Pickup',
+          customerNote: transcript.trim() ? `Voice: ${transcript.trim()}` : 'Voice Order',
+          idempotencyKey: `mob_voice_${Date.now()}`,
+        });
+        setCartItems([]);
+        setTranscript('');
+        Alert.alert(
+          'Order Sent for Store Review',
+          `Order ${created.order_number} submitted (${formatPaise(created.total_paise)}). Payment remains UNPAID until shopkeeper verification.`
+        );
+        return;
+      }
+
       const res = await apiFetch<{ order: Order }>(apiUrl, '/api/orders', {
         method: 'POST',
         role: 'CUSTOMER',
@@ -573,15 +746,32 @@ export default function SpeakOrOrdersInboxScreen() {
               ))}
             </View>
             <View style={[styles.rowGap, { marginTop: 6, flexWrap: 'wrap' }]}>
-              {['Pay at Pickup (Demo)', 'Udhaar / Khata (Demo)'].map((pm) => (
-                <Pressable
-                  key={pm}
-                  onPress={() => setPaymentMethod(pm)}
-                  style={[styles.outlineBtn, paymentMethod === pm && { borderColor: COLORS.customer, backgroundColor: COLORS.customerSoft }]}
-                >
-                  <Text style={styles.outlineText}>{pm.replace(' (Demo)', '')}</Text>
-                </Pressable>
-              ))}
+              {firebaseReady
+                ? (
+                    [
+                      { id: 'PAY_AT_PICKUP', label: 'Pay at Pickup' },
+                      { id: 'CASH_ON_DELIVERY', label: 'Cash on Delivery' },
+                      { id: 'UPI', label: 'UPI' },
+                      { id: 'UDHAAR', label: 'Udhaar / Khata' },
+                    ] as const
+                  ).map((pm) => (
+                    <Pressable
+                      key={pm.id}
+                      onPress={() => setFbPayMethod(pm.id)}
+                      style={[styles.outlineBtn, fbPayMethod === pm.id && { borderColor: COLORS.customer, backgroundColor: COLORS.customerSoft }]}
+                    >
+                      <Text style={styles.outlineText}>{pm.label}</Text>
+                    </Pressable>
+                  ))
+                : ['Pay at Pickup (Demo)', 'Udhaar / Khata (Demo)'].map((pm) => (
+                    <Pressable
+                      key={pm}
+                      onPress={() => setPaymentMethod(pm)}
+                      style={[styles.outlineBtn, paymentMethod === pm && { borderColor: COLORS.customer, backgroundColor: COLORS.customerSoft }]}
+                    >
+                      <Text style={styles.outlineText}>{pm.replace(' (Demo)', '')}</Text>
+                    </Pressable>
+                  ))}
             </View>
             <Pressable
               style={[styles.actionBtn, { backgroundColor: COLORS.customer, marginTop: 10 }]}

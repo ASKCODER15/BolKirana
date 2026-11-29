@@ -30,6 +30,7 @@
       },
       "env": {
         "APP_VARIANT": "customer",
+        "EXPO_PUBLIC_BACKEND_MODE": "firebase",
         "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "false"
       }
     },
@@ -40,6 +41,7 @@
       },
       "env": {
         "APP_VARIANT": "shopkeeper",
+        "EXPO_PUBLIC_BACKEND_MODE": "firebase",
         "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "false"
       }
     }

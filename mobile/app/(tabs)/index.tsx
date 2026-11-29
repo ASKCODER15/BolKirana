@@ -33,6 +33,12 @@ import {
 } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type FulfillmentType, type Order } from '../../src/api';
+import {
+  createMobileFirebaseOrder,
+  type MobileFirebaseOrder,
+  type MobilePaymentMethod,
+} from '../../src/firebaseService';
+import { OrderWorkflowModal } from '../../src/components/OrderWorkflowModal';
 import { COLORS, RADIUS, SPACING } from '../../src/theme';
 
 const PROMO_CARDS = [
@@ -159,6 +165,8 @@ function DisconnectedBanner({
 
 export default function HomeOrCounterScreen() {
   const {
+    firebaseReady,
+    authUser,
     apiUrl,
     role,
     loading,
@@ -166,6 +174,7 @@ export default function HomeOrCounterScreen() {
     errorDetails,
     customer,
     shops,
+    firebaseStores,
     selectedShopId,
     shopkeeperShopId,
     selectShop,
@@ -175,6 +184,7 @@ export default function HomeOrCounterScreen() {
     removeFromCart,
     setCartItems,
     shopOrders,
+    firebaseOrders,
     shopInsights,
     refreshAll,
   } = useBolKirana();
@@ -184,15 +194,31 @@ export default function HomeOrCounterScreen() {
   const [basketOpen, setBasketOpen] = useState(false);
   const [fulfillment, setFulfillment] = useState<FulfillmentType>('PICKUP');
   const [paymentMethod, setPaymentMethod] = useState('Pay at Pickup (Demo)');
+  const [fbPayMethod, setFbPayMethod] = useState<MobilePaymentMethod>('PAY_AT_PICKUP');
   const [placing, setPlacing] = useState(false);
+  const [selectedFbOrder, setSelectedFbOrder] = useState<MobileFirebaseOrder | null>(null);
 
   if (role === 'SHOPKEEPER') {
     const myShop = shops.find((s) => s.id === shopkeeperShopId) ?? shops[0];
     const theme = shopSignboardStyle(myShop?.id ?? '', myShop?.name ?? '');
     const activeOrders = shopOrders.filter((o) =>
-      ['PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'].includes(o.status)
+      [
+        'PENDING',
+        'ACCEPTED',
+        'PREPARING',
+        'READY_FOR_PICKUP',
+        'OUT_FOR_DELIVERY',
+        'PENDING_STORE_REVIEW',
+        'AWAITING_CUSTOMER_CONFIRMATION',
+        'CONFIRMED',
+        'PACKING',
+        'READY',
+      ].includes(o.status)
     );
     const maxRev = Math.max(1, ...(shopInsights?.topProducts.map((t) => t.revenuePaise) ?? [1]));
+    const pendingBadgeCount =
+      (shopInsights?.statusCounts['PENDING'] ?? 0) +
+      (shopInsights?.statusCounts['PENDING_STORE_REVIEW'] ?? 0);
 
     return (
       <ScrollView
@@ -253,7 +279,7 @@ export default function HomeOrCounterScreen() {
             </View>
             <View style={[styles.kpiCard, { borderTopColor: COLORS.customer, borderTopWidth: 3 }]}>
               <Text style={styles.kpiLabel}>Pending</Text>
-              <Text style={styles.kpiValue}>{shopInsights.statusCounts['PENDING'] ?? 0}</Text>
+              <Text style={styles.kpiValue}>{pendingBadgeCount}</Text>
             </View>
           </View>
         )}
@@ -296,7 +322,20 @@ export default function HomeOrCounterScreen() {
           </View>
         ) : (
           activeOrders.slice(0, 5).map((ord) => (
-            <Pressable key={ord.id} style={styles.card} onPress={() => router.push('/(tabs)/speak')}>
+            <Pressable
+              key={ord.id}
+              style={styles.card}
+              onPress={() => {
+                if (firebaseReady) {
+                  const found = firebaseOrders.find((f) => f.id === ord.id);
+                  if (found) {
+                    setSelectedFbOrder(found);
+                    return;
+                  }
+                }
+                router.push('/(tabs)/speak');
+              }}
+            >
               <View style={styles.rowBetween}>
                 <Text style={styles.cardTitle}>{ord.order_number} · {ord.customer_name}</Text>
                 <Text style={styles.priceText}>{formatPaise(ord.total_paise)}</Text>
@@ -307,6 +346,12 @@ export default function HomeOrCounterScreen() {
             </Pressable>
           ))
         )}
+        <OrderWorkflowModal
+          visible={Boolean(selectedFbOrder)}
+          order={selectedFbOrder ? firebaseOrders.find((f) => f.id === selectedFbOrder.id) ?? selectedFbOrder : null}
+          authUser={authUser}
+          onClose={() => setSelectedFbOrder(null)}
+        />
       </ScrollView>
     );
   }
@@ -340,6 +385,27 @@ export default function HomeOrCounterScreen() {
     }
     setPlacing(true);
     try {
+      if (firebaseReady && authUser) {
+        const fbStore = firebaseStores.find((s) => s.id === selectedShop.id);
+        if (!fbStore) throw new Error('Selected store is still syncing. Please retry.');
+        const created = await createMobileFirebaseOrder(authUser, fbStore, {
+          items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity })),
+          fulfillmentType: fulfillment,
+          paymentMethod: fbPayMethod,
+          deliveryAddress: customer?.delivery_address || authUser.deliveryAddress || 'Neighbourhood Pickup',
+          customerNote: '',
+          idempotencyKey: `mob_basket_${Date.now()}`,
+        });
+        setCartItems([]);
+        setBasketOpen(false);
+        Alert.alert(
+          'Order Submitted for Store Review',
+          `Order ${created.order_number} sent to ${created.shop_name} (${formatPaise(created.total_paise)}).\n\nPayment status: UNPAID until shopkeeper verification.`
+        );
+        router.push('/(tabs)/orders');
+        return;
+      }
+
       const res = await apiFetch<{ order: Order }>(apiUrl, '/api/orders', {
         method: 'POST',
         role: 'CUSTOMER',
@@ -647,17 +713,36 @@ export default function HomeOrCounterScreen() {
               </View>
 
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowGap}>
-                {['Pay at Pickup (Demo)', 'Cash on Delivery (Demo)', 'UPI Marked Paid (Demo)', 'Udhaar / Khata (Demo)'].map((pm) => (
-                  <Pressable
-                    key={pm}
-                    style={[styles.modeChip, paymentMethod === pm && styles.modeChipActive]}
-                    onPress={() => setPaymentMethod(pm)}
-                  >
-                    <Text style={[styles.modeText, paymentMethod === pm && { color: '#FFFFFF' }]}>
-                      {pm.replace(' (Demo)', '')}
-                    </Text>
-                  </Pressable>
-                ))}
+                {firebaseReady
+                  ? (
+                      [
+                        { id: 'PAY_AT_PICKUP', label: 'Pay at Pickup' },
+                        { id: 'CASH_ON_DELIVERY', label: 'Cash on Delivery' },
+                        { id: 'UPI', label: 'UPI (Manual Verify)' },
+                        { id: 'UDHAAR', label: 'Udhaar / Khata' },
+                      ] as const
+                    ).map((pm) => (
+                      <Pressable
+                        key={pm.id}
+                        style={[styles.modeChip, fbPayMethod === pm.id && styles.modeChipActive]}
+                        onPress={() => setFbPayMethod(pm.id)}
+                      >
+                        <Text style={[styles.modeText, fbPayMethod === pm.id && { color: '#FFFFFF' }]}>
+                          {pm.label}
+                        </Text>
+                      </Pressable>
+                    ))
+                  : ['Pay at Pickup (Demo)', 'Cash on Delivery (Demo)', 'UPI Marked Paid (Demo)', 'Udhaar / Khata (Demo)'].map((pm) => (
+                      <Pressable
+                        key={pm}
+                        style={[styles.modeChip, paymentMethod === pm && styles.modeChipActive]}
+                        onPress={() => setPaymentMethod(pm)}
+                      >
+                        <Text style={[styles.modeText, paymentMethod === pm && { color: '#FFFFFF' }]}>
+                          {pm.replace(' (Demo)', '')}
+                        </Text>
+                      </Pressable>
+                    ))}
               </ScrollView>
 
               <View style={styles.totalRow}>

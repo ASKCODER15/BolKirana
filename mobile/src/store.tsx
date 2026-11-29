@@ -15,6 +15,18 @@ import {
   type ShopCustomerSummary,
 } from './api';
 import { loadSavedServerUrl, normalizeServerUrl, saveServerUrl } from './serverStorage';
+import { APP_BACKEND_MODE, isMobileFirebaseReady, type BackendMode } from './firebaseClient';
+import { logoutMobileAccount, subscribeMobileAuth, type MobileAuthProfile } from './firebaseAuth';
+import {
+  subscribeMobileStores,
+  subscribeMobileProducts,
+  subscribeMobileOrders,
+  subscribeMobileNotifications,
+  subscribeMobileUdhaar,
+  markMobileNotificationRead,
+  type MobileFirebaseOrder,
+  type MobileNotification,
+} from './firebaseService';
 
 const extra = (Constants.expoConfig?.extra ?? {}) as {
   defaultRole?: UserRole;
@@ -36,6 +48,13 @@ export interface CartEntry {
 }
 
 interface BolKiranaContextValue {
+  backendMode: BackendMode;
+  firebaseReady: boolean;
+  authReady: boolean;
+  authUser: MobileAuthProfile | null;
+  authRoleError: string;
+  setAuthUser: (u: MobileAuthProfile | null) => void;
+  signOut: () => Promise<void>;
   apiUrl: string;
   suggestedLanUrl: string;
   setApiUrl: (url: string) => void;
@@ -46,6 +65,7 @@ interface BolKiranaContextValue {
   errorDetails: string;
   customer: CustomerProfile | null;
   shops: Shop[];
+  firebaseStores: Array<Shop & { owner_id: string; upi_id: string }>;
   selectedShopId: string;
   shopkeeperShopId: string;
   selectShop: (id: string) => Promise<void>;
@@ -57,6 +77,10 @@ interface BolKiranaContextValue {
   setCartItems: (items: CartEntry[]) => void;
   customerOrders: Order[];
   shopOrders: Order[];
+  firebaseOrders: MobileFirebaseOrder[];
+  notifications: MobileNotification[];
+  unreadNotifications: number;
+  markNotificationRead: (notifId: string) => Promise<void>;
   shopInsights: ShopInsights | null;
   shopCustomers: ShopCustomerSummary[];
   udhaarBalances: UdhaarBalance[];
@@ -72,6 +96,9 @@ interface BolKiranaContextValue {
 const BolKiranaContext = createContext<BolKiranaContextValue | null>(null);
 
 export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
+  const [authReady, setAuthReady] = useState(!isMobileFirebaseReady);
+  const [authUser, setAuthUser] = useState<MobileAuthProfile | null>(null);
+  const [authRoleError, setAuthRoleError] = useState('');
   const [apiUrl, setApiUrlState] = useState(
     () => loadSavedServerUrl() || (extra.apiUrl ? normalizeServerUrl(extra.apiUrl) : '') || getDefaultApiBaseUrl()
   );
@@ -79,6 +106,37 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [errorDetails, setErrorDetails] = useState('');
+
+  useEffect(() => {
+    if (!isMobileFirebaseReady) {
+      setAuthReady(true);
+      return;
+    }
+    return subscribeMobileAuth(APP_DEFAULT_ROLE, ({ ready, user, roleError }) => {
+      setAuthReady(ready);
+      setAuthUser(user);
+      setAuthRoleError(roleError);
+      if (user) {
+        setCustomer({
+          id: user.uid,
+          display_name: user.displayName,
+          phone: user.phone,
+          preferred_language: user.preferredLanguage,
+          preferred_shop_id: user.storeId || '',
+          delivery_address: user.deliveryAddress,
+        });
+        if (user.storeId) setShopkeeperShopId(user.storeId);
+      }
+    });
+  }, []);
+
+  const signOut = useCallback(async () => {
+    if (isMobileFirebaseReady) {
+      await logoutMobileAccount();
+      setAuthUser(null);
+      setCart([]);
+    }
+  }, []);
 
   const setApiUrl = useCallback((nextUrl: string) => {
     const clean = normalizeServerUrl(nextUrl);
@@ -89,6 +147,7 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
 
   const [customer, setCustomer] = useState<CustomerProfile | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
+  const [firebaseStores, setFirebaseStores] = useState<Array<Shop & { owner_id: string; upi_id: string }>>([]);
   const [selectedShopId, setSelectedShopId] = useState('store_sharma');
   const [shopkeeperShopId, setShopkeeperShopId] = useState('store_sharma');
   const [products, setProducts] = useState<Product[]>([]);
@@ -96,6 +155,8 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
   const [shopOrders, setShopOrders] = useState<Order[]>([]);
+  const [firebaseOrders, setFirebaseOrders] = useState<MobileFirebaseOrder[]>([]);
+  const [notifications, setNotifications] = useState<MobileNotification[]>([]);
   const [shopInsights, setShopInsights] = useState<ShopInsights | null>(null);
   const [shopCustomers, setShopCustomers] = useState<ShopCustomerSummary[]>([]);
   const [udhaarBalances, setUdhaarBalances] = useState<UdhaarBalance[]>([]);
@@ -104,8 +165,144 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   const [budgetLimitPaise, setBudgetLimitPaise] = useState(600000);
   const [rationPreview, setRationPreview] = useState<RationPreview | null>(null);
 
+  // Firebase Stage 3–6 real-time subscriptions (isolated from Express mode)
+  useEffect(() => {
+    if (!isMobileFirebaseReady || !authUser) return;
+    setLoading(true);
+    setError('');
+    setErrorDetails('');
+
+    const uStores = subscribeMobileStores((list) => {
+      setFirebaseStores(list);
+      setShops(list);
+      if (list.length > 0) {
+        setSelectedShopId((cur) => (list.some((s) => s.id === cur) ? cur : list[0].id));
+      }
+      setLoading(false);
+    });
+
+    const uOrders = subscribeMobileOrders(authUser, (ords) => {
+      setFirebaseOrders(ords);
+      if (authUser.role === 'SHOPKEEPER') {
+        setShopOrders(ords);
+      } else {
+        setCustomerOrders(ords);
+        const spentPaise = ords
+          .filter((o) => !['CANCELLED', 'REJECTED'].includes(o.status))
+          .reduce((s, o) => s + o.total_paise, 0);
+        setBudgetRemainingPaise(Math.max(0, 600000 - spentPaise));
+      }
+    });
+
+    const uNotifs = subscribeMobileNotifications(authUser.uid, setNotifications);
+
+    const uUdhaar = subscribeMobileUdhaar(authUser, (bals, custTot) => {
+      setUdhaarBalances(bals);
+      setCustomerUdhaarPaise(custTot);
+    });
+
+    return () => {
+      uStores();
+      uOrders();
+      uNotifs();
+      uUdhaar();
+    };
+  }, [authUser]);
+
+  // Firebase real-time products for selected customer shop & shopkeeper's owned store
+  useEffect(() => {
+    if (!isMobileFirebaseReady || !authUser || !selectedShopId) return;
+    return subscribeMobileProducts(selectedShopId, setProducts);
+  }, [authUser, selectedShopId]);
+
+  useEffect(() => {
+    if (!isMobileFirebaseReady || !authUser || authUser.role !== 'SHOPKEEPER') return;
+    const targetStoreId = authUser.storeId || shopkeeperShopId;
+    if (!targetStoreId) return;
+    return subscribeMobileProducts(targetStoreId, setShopProducts);
+  }, [authUser, shopkeeperShopId]);
+
+  // Compute live shopInsights & shopCustomers from Firestore orders + products
+  useEffect(() => {
+    if (!isMobileFirebaseReady || !authUser || authUser.role !== 'SHOPKEEPER') return;
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const monthPrefix = todayPrefix.slice(0, 7);
+    const statusCounts: Record<string, number> = {};
+    const topMap = new Map<string, { name: string; unit: string; unitsSold: number; revenuePaise: number }>();
+    const custMap = new Map<string, ShopCustomerSummary>();
+    let todayGrossSalesPaise = 0;
+    let todayOrdersCount = 0;
+    let monthlyGrossSalesPaise = 0;
+
+    for (const o of firebaseOrders) {
+      statusCounts[o.status] = (statusCounts[o.status] ?? 0) + 1;
+      const active = !['CANCELLED', 'REJECTED'].includes(o.status);
+      if (active) {
+        if (o.created_at.startsWith(todayPrefix)) {
+          todayGrossSalesPaise += o.total_paise;
+          todayOrdersCount += 1;
+        }
+        if (o.created_at.startsWith(monthPrefix)) monthlyGrossSalesPaise += o.total_paise;
+        for (const it of o.items) {
+          const cur = topMap.get(it.product_name_snapshot) ?? {
+            name: it.product_name_snapshot,
+            unit: it.unit_snapshot,
+            unitsSold: 0,
+            revenuePaise: 0,
+          };
+          cur.unitsSold = Number((cur.unitsSold + it.quantity).toFixed(2));
+          cur.revenuePaise += it.line_total_paise;
+          topMap.set(it.product_name_snapshot, cur);
+        }
+      }
+      const cid = o.customer_id || o.customer_name;
+      const cc = custMap.get(cid) ?? {
+        customer_id: cid,
+        customer_name: o.customer_name,
+        customer_phone: o.customer_phone || '',
+        order_count: 0,
+        completed_total_paise: 0,
+        last_order_at: o.created_at,
+      };
+      cc.order_count += 1;
+      if (o.created_at > cc.last_order_at) cc.last_order_at = o.created_at;
+      if (o.status === 'COMPLETED' || o.payment_status === 'VERIFIED_PAID') {
+        cc.completed_total_paise += o.total_paise;
+      }
+      custMap.set(cid, cc);
+    }
+
+    const lowStockProducts = shopProducts
+      .filter((p) => p.is_low_stock)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        localName: p.local_name,
+        available: p.available_quantity,
+        unit: p.unit,
+        threshold: p.low_stock_threshold,
+      }));
+
+    setShopInsights({
+      todayGrossSalesPaise,
+      todayOrdersCount,
+      monthlyGrossSalesPaise,
+      recordedOutflowPaise: 0,
+      grossSalesDisclaimer:
+        'Live Firestore gross order totals from your store. Outflow/expenses are tracked separately.',
+      statusCounts,
+      topProducts: Array.from(topMap.values()).sort((a, b) => b.revenuePaise - a.revenuePaise),
+      lowStockProducts,
+    });
+    setShopCustomers(Array.from(custMap.values()).sort((a, b) => b.completed_total_paise - a.completed_total_paise));
+  }, [authUser, firebaseOrders, shopProducts]);
+
   const refreshAll = useCallback(
     async (overrideUrl?: string) => {
+      if (isMobileFirebaseReady) {
+        setLoading(false);
+        return;
+      }
       const targetUrl = (overrideUrl ? normalizeServerUrl(overrideUrl) : '') || apiUrl;
       setLoading(true);
       setError('');
@@ -186,6 +383,7 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       setSelectedShopId(id);
       setCart([]);
+      if (isMobileFirebaseReady) return;
       try {
         const res = await apiFetch<{ products: Product[] }>(apiUrl, `/api/shops/${id}/products`, { role: 'CUSTOMER' });
         setProducts(res.products);
@@ -219,6 +417,13 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   return (
     <BolKiranaContext.Provider
       value={{
+        backendMode: APP_BACKEND_MODE,
+        firebaseReady: isMobileFirebaseReady,
+        authReady,
+        authUser,
+        authRoleError,
+        setAuthUser,
+        signOut,
         apiUrl,
         suggestedLanUrl: APP_SUGGESTED_LAN_URL,
         setApiUrl,
@@ -229,6 +434,7 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
         errorDetails,
         customer,
         shops,
+        firebaseStores,
         selectedShopId,
         shopkeeperShopId,
         selectShop,
@@ -240,6 +446,10 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
         setCartItems: setCart,
         customerOrders,
         shopOrders,
+        firebaseOrders,
+        notifications,
+        unreadNotifications: notifications.filter((n) => !n.read).length,
+        markNotificationRead: markMobileNotificationRead,
         shopInsights,
         shopCustomers,
         udhaarBalances,

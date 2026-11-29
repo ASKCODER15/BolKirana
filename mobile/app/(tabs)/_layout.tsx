@@ -5,9 +5,14 @@ import { useBolKirana, APP_ROLE_LOCKED } from '../../src/store';
 import { COLORS } from '../../src/theme';
 
 export default function TabsLayout() {
-  const { role, switchRole, cart, shopOrders } = useBolKirana();
+  const { role, switchRole, cart, shopOrders, customerOrders, unreadNotifications, firebaseReady } = useBolKirana();
   const accent = role === 'CUSTOMER' ? COLORS.customer : COLORS.shop;
-  const pendingCount = shopOrders.filter((o) => o.status === 'PENDING').length;
+  const pendingCount = shopOrders.filter(
+    (o) => o.status === 'PENDING' || o.status === 'PENDING_STORE_REVIEW' || o.status === 'AWAITING_CUSTOMER_CONFIRMATION'
+  ).length;
+  const customerActionCount = customerOrders.filter(
+    (o) => o.status === 'AWAITING_CUSTOMER_CONFIRMATION'
+  ).length;
 
   return (
     <Tabs
@@ -72,6 +77,7 @@ export default function TabsLayout() {
         options={{
           title: role === 'CUSTOMER' ? 'My Orders' : 'Stock Ledger',
           tabBarLabel: role === 'CUSTOMER' ? 'Orders' : 'Stock',
+          tabBarBadge: role === 'CUSTOMER' ? (customerActionCount || undefined) : undefined,
           tabBarIcon: ({ color, size }) =>
             role === 'CUSTOMER' ? <ClipboardList color={color} size={size} /> : <Package color={color} size={size} />,
         }}
@@ -88,8 +94,9 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: role === 'CUSTOMER' ? 'Profile & Server' : 'Ops Command',
-          tabBarLabel: role === 'CUSTOMER' ? 'Profile' : 'Sahayak',
+          title: role === 'CUSTOMER' ? (firebaseReady ? 'Profile & Alerts' : 'Profile & Server') : 'Ops & Account',
+          tabBarLabel: role === 'CUSTOMER' ? 'Profile' : 'Account',
+          tabBarBadge: firebaseReady && unreadNotifications > 0 ? unreadNotifications : undefined,
           tabBarIcon: ({ color, size }) =>
             role === 'CUSTOMER' ? <User color={color} size={size} /> : <Sparkles color={color} size={size} />,
         }}

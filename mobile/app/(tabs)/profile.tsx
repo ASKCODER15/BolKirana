@@ -1,8 +1,13 @@
 import { useState, useEffect } from 'react';
 import { ScrollView, View, Text, TextInput, Pressable, Alert, StyleSheet } from 'react-native';
-import { Sparkles, Zap, CheckCircle2, Globe } from 'lucide-react-native';
+import { Sparkles, Zap, CheckCircle2, Globe, Bell, LogOut, ShieldCheck } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type Order } from '../../src/api';
+import {
+  createMobileFirebaseOrder,
+  updateMobileStoreProfile,
+  updateMobileUserProfile,
+} from '../../src/firebaseService';
 import { ServerSettingsCard } from '../../src/components/ServerSettingsCard';
 import { COLORS, RADIUS, SPACING } from '../../src/theme';
 
@@ -19,13 +24,20 @@ const LANGUAGES = [
 
 export default function ProfileOrOpsScreen() {
   const {
+    firebaseReady,
+    authUser,
+    signOut,
     role,
     apiUrl,
     customer,
     shops,
+    firebaseStores,
+    products,
     selectedShopId,
     shopkeeperShopId,
     customerOrders,
+    notifications,
+    markNotificationRead,
     shopInsights,
     shopCustomers,
     budgetRemainingPaise,
@@ -49,8 +61,10 @@ export default function ProfileOrOpsScreen() {
 
   // Shopkeeper shop profile edit state
   const activeShop = shops.find((s) => s.id === shopkeeperShopId) ?? shops[0];
+  const activeFbStore = firebaseStores.find((s) => s.id === (authUser?.storeId || shopkeeperShopId));
   const [shopPhoneDraft, setShopPhoneDraft] = useState(activeShop?.phone || '');
   const [shopAddrDraft, setShopAddrDraft] = useState(activeShop?.address || '');
+  const [shopUpiDraft, setShopUpiDraft] = useState(activeFbStore?.upi_id || '');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -66,12 +80,78 @@ export default function ProfileOrOpsScreen() {
       setShopPhoneDraft(activeShop.phone || '');
       setShopAddrDraft(activeShop.address || '');
     }
-  }, [activeShop]);
+    if (activeFbStore) {
+      setShopUpiDraft(activeFbStore.upi_id || '');
+    }
+  }, [activeShop, activeFbStore]);
+
+  const renderFirebaseAccountAndAlerts = (accent: string) => {
+    if (!firebaseReady || !authUser) return null;
+    return (
+      <>
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <View style={styles.rowGap}>
+              <ShieldCheck size={16} color={accent} />
+              <Text style={styles.cardTitle}>Firebase Account ({authUser.role})</Text>
+            </View>
+            <Pressable
+              style={styles.logoutBtn}
+              onPress={() =>
+                Alert.alert('Sign Out?', 'Sign out of this BolKirana account?', [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Sign Out', style: 'destructive', onPress: () => void signOut() },
+                ])
+              }
+            >
+              <LogOut size={13} color={COLORS.danger} />
+              <Text style={{ color: COLORS.danger, fontSize: 12, fontWeight: '700' }}>Sign Out</Text>
+            </Pressable>
+          </View>
+          <Text style={styles.metaText}>{authUser.displayName} · {authUser.email}</Text>
+          <Text style={styles.metaText}>Connected to live Firebase backend: bolkirana-market-2026</Text>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.rowGap}>
+            <Bell size={16} color={accent} />
+            <Text style={styles.cardTitle}>Notifications ({notifications.filter((n) => !n.read).length} unread)</Text>
+          </View>
+          {notifications.length === 0 ? (
+            <Text style={styles.metaText}>Order updates, receipts, and payment verifications will appear here live.</Text>
+          ) : (
+            notifications.slice(0, 8).map((n) => (
+              <Pressable
+                key={n.id}
+                style={[styles.notifItem, !n.read && styles.notifUnread]}
+                onPress={() => {
+                  if (!n.read) void markNotificationRead(n.id);
+                }}
+              >
+                <Text style={styles.cardTitle}>{n.title}</Text>
+                <Text style={styles.metaText}>{n.body}</Text>
+                {!n.read && <Text style={{ fontSize: 10.5, fontWeight: '700', color: accent }}>Tap to mark read</Text>}
+              </Pressable>
+            ))
+          )}
+        </View>
+      </>
+    );
+  };
 
   if (role === 'SHOPKEEPER') {
     async function saveShopProfile() {
       setBusy(true);
       try {
+        if (firebaseReady && (activeFbStore?.id || authUser?.storeId)) {
+          await updateMobileStoreProfile(activeFbStore?.id || authUser!.storeId!, {
+            phone: shopPhoneDraft.trim(),
+            address: shopAddrDraft.trim(),
+            upiId: shopUpiDraft.trim(),
+          });
+          Alert.alert('Saved', 'Live Firestore store profile & UPI ID updated.');
+          return;
+        }
         await apiFetch(apiUrl, `/api/shops/${shopkeeperShopId}`, {
           method: 'PATCH',
           role: 'SHOPKEEPER',
@@ -89,6 +169,8 @@ export default function ProfileOrOpsScreen() {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
         <Text style={styles.sectionTitle}>Shop Operations &amp; Grahak</Text>
+
+        {renderFirebaseAccountAndAlerts(COLORS.shop)}
 
         {shopInsights && (
           <View style={styles.card}>
@@ -121,12 +203,21 @@ export default function ProfileOrOpsScreen() {
           <Text style={styles.cardTitle}>Shop Profile ({activeShop?.name})</Text>
           <TextInput style={styles.input} value={shopPhoneDraft} onChangeText={setShopPhoneDraft} placeholder="Shop phone" />
           <TextInput style={styles.input} value={shopAddrDraft} onChangeText={setShopAddrDraft} placeholder="Shop address" />
+          {firebaseReady && (
+            <TextInput
+              style={styles.input}
+              value={shopUpiDraft}
+              onChangeText={setShopUpiDraft}
+              placeholder="Store UPI ID (e.g. sharmakirana@upi)"
+              autoCapitalize="none"
+            />
+          )}
           <Pressable style={[styles.saveBtn, { backgroundColor: COLORS.shop }]} disabled={busy} onPress={() => void saveShopProfile()}>
             <Text style={styles.saveBtnText}>{busy ? 'Saving…' : 'Update shop info'}</Text>
           </Pressable>
         </View>
 
-        <ServerSettingsCard accentColor={COLORS.shop} />
+        {!firebaseReady && <ServerSettingsCard accentColor={COLORS.shop} />}
       </ScrollView>
     );
   }
@@ -134,6 +225,40 @@ export default function ProfileOrOpsScreen() {
   async function buildAutoPlan() {
     setBusy(true);
     try {
+      if (firebaseReady) {
+        const budgetPaise = Math.max(5000, Math.round((Number(budgetInr) || 500) * 100));
+        const goalLower = goalText.toLowerCase();
+        const available = products.filter((p) => p.is_available && p.available_quantity > 0);
+        const prioritized = [...available].sort((a, b) => {
+          const aHit = goalLower.includes(a.name.toLowerCase().split(' ')[0]) || goalLower.includes(a.local_name.toLowerCase()) ? 1 : 0;
+          const bHit = goalLower.includes(b.name.toLowerCase().split(' ')[0]) || goalLower.includes(b.local_name.toLowerCase()) ? 1 : 0;
+          if (aHit !== bHit) return bHit - aHit;
+          return a.price_paise - b.price_paise;
+        });
+        const picked: NonNullable<typeof autoPlan>['items'] = [];
+        let spent = 0;
+        for (const p of prioritized) {
+          if (spent + p.price_paise <= budgetPaise && picked.length < 5) {
+            picked.push({
+              productId: p.id,
+              productName: p.name,
+              quantity: 1,
+              unit: p.unit,
+              lineTotalPaise: p.price_paise,
+            });
+            spent += p.price_paise;
+          }
+        }
+        setAutoPlan({
+          goalSummary: goalText.trim() || 'Smart Kirana Basket',
+          totalPaise: spent,
+          remainingBudgetPaise: Math.max(0, budgetPaise - spent),
+          rationale: `Built from live Firestore shelf within ${formatPaise(budgetPaise)} budget.`,
+          items: picked,
+        });
+        return;
+      }
+
       const res = await apiFetch<NonNullable<typeof autoPlan>>(apiUrl, '/api/voice/auto-plan', {
         method: 'POST',
         role: 'CUSTOMER',
@@ -151,6 +276,24 @@ export default function ProfileOrOpsScreen() {
     if (!autoPlan || autoPlan.items.length === 0 || busy) return;
     setBusy(true);
     try {
+      if (firebaseReady && authUser) {
+        const fbStore = firebaseStores.find((s) => s.id === selectedShopId);
+        if (!fbStore) throw new Error('Selected store is still syncing.');
+        const created = await createMobileFirebaseOrder(authUser, fbStore, {
+          items: autoPlan.items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
+          fulfillmentType: 'PICKUP',
+          paymentMethod: 'PAY_AT_PICKUP',
+          deliveryAddress: addrDraft.trim() || authUser.deliveryAddress || 'Neighbourhood Pickup',
+          customerNote: `Auto-Order: ${autoPlan.goalSummary}`,
+          idempotencyKey: `mob_auto_${Date.now()}`,
+        });
+        Alert.alert(
+          'Auto-Order Sent for Store Review!',
+          `Order ${created.order_number} submitted (${formatPaise(created.total_paise)}).`
+        );
+        return;
+      }
+
       const res = await apiFetch<{ order: Order }>(apiUrl, '/api/orders', {
         method: 'POST',
         role: 'CUSTOMER',
@@ -176,6 +319,16 @@ export default function ProfileOrOpsScreen() {
   async function saveProfile() {
     setBusy(true);
     try {
+      if (firebaseReady && authUser) {
+        await updateMobileUserProfile(authUser.uid, {
+          displayName: nameDraft.trim(),
+          deliveryAddress: addrDraft.trim(),
+          preferredLanguage: langDraft,
+        });
+        Alert.alert('Profile Saved', 'Live Firestore household profile updated.');
+        return;
+      }
+
       await apiFetch(apiUrl, '/api/demo/profile', {
         method: 'PATCH',
         role: 'CUSTOMER',
@@ -299,7 +452,9 @@ export default function ProfileOrOpsScreen() {
         </Pressable>
       </View>
 
-      <ServerSettingsCard accentColor={COLORS.customer} />
+      {renderFirebaseAccountAndAlerts(COLORS.customer)}
+
+      {!firebaseReady && <ServerSettingsCard accentColor={COLORS.customer} />}
     </ScrollView>
   );
 }
@@ -315,6 +470,9 @@ const styles = StyleSheet.create({
   input: { backgroundColor: COLORS.canvas, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.sm, paddingHorizontal: 11, paddingVertical: 9, fontSize: 14, color: COLORS.ink },
   saveBtn: { backgroundColor: COLORS.customer, borderRadius: RADIUS.sm, paddingVertical: 11, alignItems: 'center' },
   saveBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  logoutBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: COLORS.danger, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5 },
+  notifItem: { backgroundColor: COLORS.canvas, borderRadius: RADIUS.sm, padding: 10, gap: 3, borderWidth: 1, borderColor: COLORS.border },
+  notifUnread: { borderColor: COLORS.customer, backgroundColor: COLORS.customerSoft },
   memberCard: { backgroundColor: '#163E2F', borderRadius: RADIUS.lg, padding: 16, gap: 6, borderBottomWidth: 4, borderBottomColor: COLORS.brass },
   memberBadge: { color: '#F6D899', fontSize: 12, fontWeight: '700' },
   memberName: { color: '#FFFFFF', fontSize: 20, fontWeight: '800' },

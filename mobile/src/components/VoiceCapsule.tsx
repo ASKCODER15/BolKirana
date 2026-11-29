@@ -6,6 +6,11 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-spe
 import { Mic, Square, Check, X, Sparkles, Volume2 } from 'lucide-react-native';
 import { useBolKirana } from '../store';
 import { apiFetch, formatPaise, type Order } from '../api';
+import {
+  createMobileFirebaseOrder,
+  matchMobileVoiceTranscript,
+  updateMobileFirebaseProduct,
+} from '../firebaseService';
 import { COLORS, RADIUS } from '../theme';
 
 type CapsuleState =
@@ -31,7 +36,20 @@ const LANGS = [
 
 export function MobileVoiceCapsule() {
   const insets = useSafeAreaInsets();
-  const { apiUrl, role, selectedShopId, shopkeeperShopId, shops, products, refreshAll } = useBolKirana();
+  const {
+    firebaseReady,
+    authUser,
+    apiUrl,
+    role,
+    selectedShopId,
+    shopkeeperShopId,
+    shops,
+    firebaseStores,
+    products,
+    shopProducts,
+    firebaseOrders,
+    refreshAll,
+  } = useBolKirana();
   const [expanded, setExpanded] = useState(false);
   const [state, setState] = useState<CapsuleState>('IDLE');
   const [lang, setLang] = useState<(typeof LANGS)[number]['code']>('hi-IN');
@@ -131,6 +149,73 @@ export function MobileVoiceCapsule() {
     setSemanticNotes([]);
     try {
       if (role === 'SHOPKEEPER') {
+        if (firebaseReady) {
+          const lower = text.toLowerCase();
+          const numMatch = text.match(/(\d+(?:\.\d+)?)/);
+          const numVal = numMatch ? Number(numMatch[1]) : null;
+          if (lower.includes('order') || lower.includes('ऑर्डर') || lower.includes('कितने')) {
+            const pending = firebaseOrders.filter((o) =>
+              ['PENDING_STORE_REVIEW', 'AWAITING_CUSTOMER_CONFIRMATION'].includes(o.status)
+            ).length;
+            const summary = `Total ${firebaseOrders.length} orders, ${pending} pending review.`;
+            setShopProposal({
+              kind: 'SUMMARY',
+              requiresConfirmation: false,
+              targetLabel: 'Store Orders',
+              previousValue: `${firebaseOrders.length} total`,
+              proposedValue: `${pending} pending`,
+              expectedOutcome: summary,
+              spokenSummary: summary,
+              payload: {},
+            });
+            Speech.speak(summary, { language: lang });
+            setState('REVIEW_READY');
+            return;
+          }
+          const prod = shopProducts.find(
+            (p) =>
+              lower.includes(p.name.toLowerCase()) ||
+              lower.includes(p.local_name.toLowerCase()) ||
+              p.name.toLowerCase().split(/\s+/).some((w) => w.length >= 3 && lower.includes(w))
+          );
+          if (prod && numVal !== null && (lower.includes('price') || lower.includes('rate') || lower.includes('रुपये') || lower.includes('₹'))) {
+            const nextPaise = Math.round(numVal * 100);
+            const summary = `Update ${prod.name} price to ${formatPaise(nextPaise)}.`;
+            setShopProposal({
+              kind: 'PRICE_UPDATE',
+              requiresConfirmation: true,
+              targetLabel: `Price: ${prod.name}`,
+              previousValue: formatPaise(prod.price_paise),
+              proposedValue: formatPaise(nextPaise),
+              expectedOutcome: 'Saves directly to live Firestore shelf.',
+              spokenSummary: summary,
+              payload: { productId: prod.id, price_paise: nextPaise },
+            });
+            Speech.speak(summary, { language: lang });
+            setState('CONFIRMATION_REQUIRED');
+            return;
+          }
+          if (prod && numVal !== null) {
+            const summary = `Set ${prod.name} stock to ${numVal} ${prod.unit}.`;
+            setShopProposal({
+              kind: 'STOCK_ADJUSTMENT',
+              requiresConfirmation: true,
+              targetLabel: `Stock: ${prod.name}`,
+              previousValue: `${prod.stock_quantity} ${prod.unit}`,
+              proposedValue: `${numVal} ${prod.unit}`,
+              expectedOutcome: 'Saves directly to live Firestore inventory.',
+              spokenSummary: summary,
+              payload: { productId: prod.id, quantity: numVal },
+            });
+            Speech.speak(summary, { language: lang });
+            setState('CONFIRMATION_REQUIRED');
+            return;
+          }
+          setErrorMsg('Say a product name + stock/price number, or ask for order count.');
+          setState('ERROR');
+          return;
+        }
+
         const res = await apiFetch<NonNullable<typeof shopProposal>>(apiUrl, '/api/voice/interpret-shopkeeper-command', {
           method: 'POST',
           role: 'SHOPKEEPER',
@@ -139,6 +224,31 @@ export function MobileVoiceCapsule() {
         setShopProposal(res);
         if (res.spokenSummary) Speech.speak(res.spokenSummary, { language: lang });
         setState(res.requiresConfirmation ? 'CONFIRMATION_REQUIRED' : 'REVIEW_READY');
+        return;
+      }
+
+      if (firebaseReady) {
+        const res = matchMobileVoiceTranscript(text, products);
+        setSemanticNotes(res.semanticNotes);
+        const list = res.matchedItems.map((m) => ({
+          productId: m.productId,
+          name: m.productName,
+          qty: m.quantity,
+          unit: m.unit,
+          linePaise: m.lineTotalPaise,
+        }));
+        setMatched(list);
+        if (list.length === 0) {
+          setErrorMsg('No matching products found in this shop.');
+          setState('ERROR');
+          return;
+        }
+        const total = list.reduce((s, i) => s + i.linePaise, 0);
+        const shopName = shops.find((s) => s.id === selectedShopId)?.name ?? 'Kirana store';
+        Speech.speak(`${shopName} total ${formatPaise(total)}. Kya main yeh order dukaan par bhej doon?`, {
+          language: lang,
+        });
+        setState('CONFIRMATION_REQUIRED');
         return;
       }
 
@@ -190,6 +300,21 @@ export function MobileVoiceCapsule() {
     setBusy(true);
     try {
       if (role === 'CUSTOMER') {
+        if (firebaseReady && authUser) {
+          const fbStore = firebaseStores.find((s) => s.id === selectedShopId);
+          if (!fbStore) throw new Error('Selected store is still syncing.');
+          const created = await createMobileFirebaseOrder(authUser, fbStore, {
+            items: matched.map((m) => ({ productId: m.productId, quantity: m.qty })),
+            fulfillmentType: 'PICKUP',
+            paymentMethod: 'PAY_AT_PICKUP',
+            deliveryAddress: authUser.deliveryAddress || 'Neighbourhood Pickup',
+            customerNote: `Voice Capsule: ${transcript}`,
+            idempotencyKey: `mobcap_${Date.now()}`,
+          });
+          setSuccessMsg(`Order ${created.order_number} sent (${formatPaise(created.total_paise)})`);
+          setState('SUCCESS');
+          return;
+        }
         const res = await apiFetch<{ order: Order }>(apiUrl, '/api/orders', {
           method: 'POST',
           role: 'CUSTOMER',
@@ -207,6 +332,16 @@ export function MobileVoiceCapsule() {
         await refreshAll();
       } else if (shopProposal) {
         const p = shopProposal.payload;
+        if (firebaseReady) {
+          if (shopProposal.kind === 'STOCK_ADJUSTMENT' && p.productId) {
+            await updateMobileFirebaseProduct(String(p.productId), { stockQuantity: Number(p.quantity) });
+          } else if (shopProposal.kind === 'PRICE_UPDATE' && p.productId) {
+            await updateMobileFirebaseProduct(String(p.productId), { pricePaise: Number(p.price_paise) });
+          }
+          setSuccessMsg(`${shopProposal.targetLabel} → ${shopProposal.proposedValue}`);
+          setState('SUCCESS');
+          return;
+        }
         if (shopProposal.kind === 'STOCK_ADJUSTMENT' && p.productId) {
           await apiFetch(apiUrl, `/api/products/${String(p.productId)}/stock-adjustments`, {
             method: 'POST',

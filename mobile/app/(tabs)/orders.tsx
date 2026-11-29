@@ -3,24 +3,51 @@ import { ScrollView, View, Text, TextInput, Pressable, Modal, Alert, StyleSheet 
 import { Plus, Minus, ReceiptText, X, Pencil, Search } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type Order, type Product } from '../../src/api';
+import {
+  addMobileFirebaseProduct,
+  updateMobileFirebaseProduct,
+  type MobileFirebaseOrder,
+} from '../../src/firebaseService';
+import { OrderWorkflowModal } from '../../src/components/OrderWorkflowModal';
 import { COLORS, RADIUS, SPACING } from '../../src/theme';
 
-const STEPS = ['Placed', 'Accepted', 'Packing', 'Ready', 'Done'];
+const STEPS = ['Placed', 'Confirmed', 'Packing', 'Ready', 'Done'];
 
 function stepIndex(status: string): number {
   switch (status) {
-    case 'PENDING': return 0;
-    case 'ACCEPTED': return 1;
-    case 'PREPARING': return 2;
+    case 'PENDING':
+    case 'PENDING_STORE_REVIEW':
+      return 0;
+    case 'ACCEPTED':
+    case 'AWAITING_CUSTOMER_CONFIRMATION':
+    case 'CONFIRMED':
+      return 1;
+    case 'PREPARING':
+    case 'PACKING':
+      return 2;
     case 'READY_FOR_PICKUP':
-    case 'OUT_FOR_DELIVERY': return 3;
-    case 'COMPLETED': return 4;
-    default: return -1;
+    case 'READY':
+    case 'OUT_FOR_DELIVERY':
+      return 3;
+    case 'COMPLETED':
+      return 4;
+    default:
+      return -1;
   }
 }
 
 export default function OrdersOrStockScreen() {
-  const { apiUrl, role, shopkeeperShopId, customerOrders, shopProducts, refreshAll } = useBolKirana();
+  const {
+    firebaseReady,
+    authUser,
+    apiUrl,
+    role,
+    shopkeeperShopId,
+    customerOrders,
+    firebaseOrders,
+    shopProducts,
+    refreshAll,
+  } = useBolKirana();
 
   // Shopkeeper state
   const [search, setSearch] = useState('');
@@ -35,11 +62,20 @@ export default function OrdersOrStockScreen() {
 
   // Customer receipt modal state
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [selectedFbOrder, setSelectedFbOrder] = useState<MobileFirebaseOrder | null>(null);
 
   if (role === 'SHOPKEEPER') {
-    async function adjust(productId: string, action: 'ADD' | 'SUBTRACT', qty: number) {
+    async function adjust(product: Product, action: 'ADD' | 'SUBTRACT', qty: number) {
       try {
-        await apiFetch(apiUrl, `/api/products/${productId}/stock-adjustments`, {
+        if (firebaseReady) {
+          const nextStock =
+            action === 'ADD'
+              ? Number((product.stock_quantity + qty).toFixed(2))
+              : Math.max(0, Number((product.stock_quantity - qty).toFixed(2)));
+          await updateMobileFirebaseProduct(product.id, { stockQuantity: nextStock });
+          return;
+        }
+        await apiFetch(apiUrl, `/api/products/${product.id}/stock-adjustments`, {
           method: 'POST',
           role: 'SHOPKEEPER',
           body: JSON.stringify({ action, quantity: qty, note: 'Mobile counter adjustment' }),
@@ -56,6 +92,21 @@ export default function OrdersOrStockScreen() {
         return;
       }
       try {
+        if (firebaseReady && authUser) {
+          await addMobileFirebaseProduct(authUser, {
+            name: newName.trim(),
+            localName: (newLocal || newName).trim(),
+            category: 'Staples',
+            unit: newUnit.trim() || 'kg',
+            priceInr: Number(newPrice),
+            stockQuantity: Number(newStock) || 10,
+          });
+          setNewName('');
+          setNewLocal('');
+          setNewPrice('');
+          setShowAdd(false);
+          return;
+        }
         await apiFetch(apiUrl, `/api/shops/${shopkeeperShopId}/products`, {
           method: 'POST',
           role: 'SHOPKEEPER',
@@ -80,6 +131,13 @@ export default function OrdersOrStockScreen() {
     async function handleSavePrice() {
       if (!editProd || !Number(editPriceInr)) return;
       try {
+        if (firebaseReady) {
+          await updateMobileFirebaseProduct(editProd.id, {
+            pricePaise: Math.round(Number(editPriceInr) * 100),
+          });
+          setEditProd(null);
+          return;
+        }
         await apiFetch(apiUrl, `/api/products/${editProd.id}`, {
           method: 'PATCH',
           role: 'SHOPKEEPER',
@@ -159,11 +217,11 @@ export default function OrdersOrStockScreen() {
                 >
                   <Pencil size={13} color={COLORS.ink} />
                 </Pressable>
-                <Pressable style={styles.stepBtn} onPress={() => void adjust(p.id, 'SUBTRACT', 1)}>
+                <Pressable style={styles.stepBtn} onPress={() => void adjust(p, 'SUBTRACT', 1)}>
                   <Minus size={14} color={COLORS.ink} />
                   <Text style={styles.stepText}>1</Text>
                 </Pressable>
-                <Pressable style={styles.stepBtn} onPress={() => void adjust(p.id, 'ADD', 5)}>
+                <Pressable style={styles.stepBtn} onPress={() => void adjust(p, 'ADD', 5)}>
                   <Plus size={14} color={COLORS.shop} />
                   <Text style={[styles.stepText, { color: COLORS.shop }]}>5</Text>
                 </Pressable>
@@ -194,7 +252,14 @@ export default function OrdersOrStockScreen() {
             </View>
           </View>
         </Modal>
-      </ScrollView>
+        {/* Firebase Interactive Order Workflow, Receipt Reply & Payment Modal */}
+      <OrderWorkflowModal
+        visible={Boolean(selectedFbOrder)}
+        order={selectedFbOrder ? firebaseOrders.find((f) => f.id === selectedFbOrder.id) ?? selectedFbOrder : null}
+        authUser={authUser}
+        onClose={() => setSelectedFbOrder(null)}
+      />
+    </ScrollView>
     );
   }
 
@@ -254,9 +319,25 @@ export default function OrdersOrStockScreen() {
                     <Text style={{ color: COLORS.danger, fontSize: 12, fontWeight: '700' }}>Cancel</Text>
                   </Pressable>
                 )}
-                <Pressable style={styles.stepBtn} onPress={() => setReceiptOrder(ord)}>
+                <Pressable
+                  style={styles.stepBtn}
+                  onPress={() => {
+                    if (firebaseReady) {
+                      const found = firebaseOrders.find((f) => f.id === ord.id);
+                      if (found) {
+                        setSelectedFbOrder(found);
+                        return;
+                      }
+                    }
+                    setReceiptOrder(ord);
+                  }}
+                >
                   <ReceiptText size={13} color={COLORS.ink} />
-                  <Text style={styles.stepText}>Kirana Parchi</Text>
+                  <Text style={styles.stepText}>
+                    {firebaseReady && ord.status === 'AWAITING_CUSTOMER_CONFIRMATION'
+                      ? 'Review & Reply'
+                      : 'Kirana Parchi'}
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -296,6 +377,13 @@ export default function OrdersOrStockScreen() {
           </View>
         </View>
       </Modal>
+      {/* Firebase Interactive Order Workflow, Receipt Reply & Payment Modal */}
+      <OrderWorkflowModal
+        visible={Boolean(selectedFbOrder)}
+        order={selectedFbOrder ? firebaseOrders.find((f) => f.id === selectedFbOrder.id) ?? selectedFbOrder : null}
+        authUser={authUser}
+        onClose={() => setSelectedFbOrder(null)}
+      />
     </ScrollView>
   );
 }

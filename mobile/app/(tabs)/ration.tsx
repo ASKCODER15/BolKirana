@@ -3,10 +3,13 @@ import { ScrollView, View, Text, TextInput, Pressable, Alert, StyleSheet } from 
 import { Check, Pause, Play, Plus } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type Order } from '../../src/api';
+import { recordMobileUdhaarEntry } from '../../src/firebaseService';
 import { COLORS, RADIUS, SPACING } from '../../src/theme';
 
 export default function RationOrKhataScreen() {
   const {
+    firebaseReady,
+    authUser,
     apiUrl,
     role,
     customer,
@@ -40,6 +43,17 @@ export default function RationOrKhataScreen() {
           {
             text: 'Confirm Paid',
             onPress: async () => {
+              if (firebaseReady && authUser) {
+                await recordMobileUdhaarEntry(authUser, {
+                  customerId,
+                  customerName,
+                  entryType: 'PAYMENT',
+                  amountPaise: Math.round(payInr * 100),
+                  note: 'Mobile Khata repayment',
+                });
+                setPayDrafts((prev) => ({ ...prev, [customerId]: '' }));
+                return;
+              }
               await apiFetch(apiUrl, `/api/shops/${shopkeeperShopId}/udhaar/payment`, {
                 method: 'POST',
                 role: 'SHOPKEEPER',
@@ -61,6 +75,19 @@ export default function RationOrKhataScreen() {
       }
       setBusy(true);
       try {
+        if (firebaseReady && authUser) {
+          await recordMobileUdhaarEntry(authUser, {
+            customerId: `manual_${chargeCustName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+            customerName: chargeCustName.trim(),
+            entryType: 'CHARGE',
+            amountPaise: Math.round(amt * 100),
+            note: chargeNote.trim() || 'Manual khata entry (Mobile)',
+          });
+          setChargeCustName('');
+          setChargeAmt('');
+          setChargeNote('');
+          return;
+        }
         await apiFetch(apiUrl, `/api/shops/${shopkeeperShopId}/udhaar/charge`, {
           method: 'POST',
           role: 'SHOPKEEPER',
@@ -151,6 +178,10 @@ export default function RationOrKhataScreen() {
   const isPaused = Boolean(rationPreview?.plan?.is_paused);
 
   async function togglePause() {
+    if (firebaseReady) {
+      Alert.alert('Firebase Mode', 'Order directly from Shop or Voice tabs in live Firebase mode.');
+      return;
+    }
     setBusy(true);
     try {
       await apiFetch(apiUrl, `/api/customers/${custId}/ration-plan/pause`, {
@@ -165,6 +196,10 @@ export default function RationOrKhataScreen() {
   }
 
   async function approveRation() {
+    if (firebaseReady) {
+      Alert.alert('Firebase Mode', 'Use the Shop or Speak tabs to submit live Firebase orders.');
+      return;
+    }
     Alert.alert(
       'Approve Monthly Ration Order?',
       `Send your ${rationPreview?.items.length ?? 0}-item ration order (${formatPaise(rationTotalPaise)}) to your kirana?`,
@@ -194,6 +229,10 @@ export default function RationOrKhataScreen() {
   }
 
   async function updateBudget() {
+    if (firebaseReady) {
+      Alert.alert('Live Budget', 'Your remaining monthly budget is calculated automatically from live Firestore orders.');
+      return;
+    }
     const val = Number(budgetDraft);
     if (!Number.isFinite(val) || val < 100) {
       Alert.alert('Invalid Budget', 'Enter a positive monthly budget (e.g. 6000).');
