@@ -61,9 +61,9 @@ import {
 } from '../services/productService';
 
 const CUSTOMER_APK_URL =
-  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.0.1/BolKirana-Customer.apk';
+  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.1/BolKirana-Customer-v1.1.1.apk';
 const DUKAAN_APK_URL =
-  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.0.1/BolKirana-Dukaan.apk';
+  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.1/BolKirana-Dukaan-v1.1.1.apk';
 const REPO_URL = 'https://github.com/ASKCODER15/BolKirana';
 
 const VOICE_LANGS = [
@@ -443,36 +443,60 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                     <div className="prod-role-card customer-accent">
                       <div className="prod-role-head">
                         <User size={20} color="#C84312" />
-                        <h2>Shop as Customer</h2>
+                        <h2>Customer App (Browser)</h2>
                       </div>
-                      <p>Order in Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam or English, review store receipts, and track delivery live.</p>
+                      <p>Order in Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam or English, review store receipts, and track delivery live — no APK download needed.</p>
                       <button
                         type="button"
                         className="btn-primary"
                         onClick={() => {
                           setSignupRole('CUSTOMER');
                           setAuthMode('SIGNUP');
+                          setAuthError('');
                         }}
                       >
-                        Create Customer Account
+                        Use Customer App in Browser
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-compact"
+                        onClick={() => {
+                          setSignupRole('CUSTOMER');
+                          setAuthMode('SIGNIN');
+                          setAuthError('');
+                        }}
+                      >
+                        Already registered? Customer Sign In
                       </button>
                     </div>
 
                     <div className="prod-role-card shop-accent">
                       <div className="prod-role-head">
                         <Store size={20} color="#0F5438" />
-                        <h2>Run Your Dukaan (Shopkeeper)</h2>
+                        <h2>Shopkeeper Dashboard (Browser)</h2>
                       </div>
-                      <p>Receive live customer orders, edit quantities or substitute out-of-stock items, send Kirana Parchi receipts, and verify COD/UPI payments.</p>
+                      <p>Receive live customer orders, edit quantities or substitute out-of-stock items, send Kirana Parchi receipts, and verify COD/UPI payments directly in your browser.</p>
                       <button
                         type="button"
                         className="btn-shop"
                         onClick={() => {
                           setSignupRole('SHOPKEEPER');
                           setAuthMode('SIGNUP');
+                          setAuthError('');
                         }}
                       >
-                        Register Your Kirana Store
+                        Use Shopkeeper Dashboard in Browser
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-compact"
+                        onClick={() => {
+                          setSignupRole('SHOPKEEPER');
+                          setAuthMode('SIGNIN');
+                          setAuthError('');
+                        }}
+                      >
+                        Already have a store? Shopkeeper Sign In
                       </button>
                     </div>
                   </div>
@@ -484,17 +508,17 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
 
               <section className="prod-download-strip">
                 <div>
-                  <strong>Android Apps (`v1.0.1`) &amp; Open Source</strong>
+                  <strong>Optional Android APKs (`v1.1.1`) &amp; Open Source</strong>
                   <p className="prod-sub">
-                    Current v1.0.1 Android APKs connect to the local/LAN Express + SQLite backend (Firebase mobile sync is planned separately).
+                    Prefer native Android? Both v1.1.1 APKs connect directly over HTTPS to the same live Firebase backend (`bolkirana-market-2026`) — no laptop server required.
                   </p>
                 </div>
                 <div className="prod-top-actions">
                   <a href={CUSTOMER_APK_URL} className="btn-primary btn-compact" target="_blank" rel="noreferrer">
-                    <Download size={14} /> BolKirana Customer APK
+                    <Download size={14} /> Customer APK (v1.1.1)
                   </a>
                   <a href={DUKAAN_APK_URL} className="btn-shop btn-compact" target="_blank" rel="noreferrer">
-                    <Download size={14} /> BolKirana Dukaan APK
+                    <Download size={14} /> Dukaan APK (v1.1.1)
                   </a>
                   <a href={REPO_URL} className="btn-secondary btn-compact" target="_blank" rel="noreferrer">
                     GitHub Repository

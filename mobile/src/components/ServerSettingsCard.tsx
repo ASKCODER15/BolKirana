@@ -53,7 +53,7 @@ export function ServerSettingsCard({ accentColor }: { accentColor: string }) {
     }
   }
 
-  const lanPreset = suggestedLanUrl || 'http://192.168.31.55:3000';
+  const lanPreset = suggestedLanUrl || 'http://192.168.1.100:3000';
 
   return (
     <View style={styles.card}>

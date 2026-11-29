@@ -14,7 +14,12 @@ import {
   type UdhaarBalance,
   type ShopCustomerSummary,
 } from './api';
-import { loadSavedServerUrl, normalizeServerUrl, saveServerUrl } from './serverStorage';
+import {
+  clearSavedServerUrl,
+  loadSavedServerUrl,
+  normalizeServerUrl,
+  saveServerUrl,
+} from './serverStorage';
 import { APP_BACKEND_MODE, isMobileFirebaseReady, type BackendMode } from './firebaseClient';
 import { logoutMobileAccount, subscribeMobileAuth, type MobileAuthProfile } from './firebaseAuth';
 import {
@@ -99,13 +104,20 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(!isMobileFirebaseReady);
   const [authUser, setAuthUser] = useState<MobileAuthProfile | null>(null);
   const [authRoleError, setAuthRoleError] = useState('');
-  const [apiUrl, setApiUrlState] = useState(
-    () => loadSavedServerUrl() || (extra.apiUrl ? normalizeServerUrl(extra.apiUrl) : '') || getDefaultApiBaseUrl()
-  );
+  const [apiUrl, setApiUrlState] = useState(() => {
+    if (APP_BACKEND_MODE === 'firebase') return '';
+    return loadSavedServerUrl() || (extra.apiUrl ? normalizeServerUrl(extra.apiUrl) : '') || getDefaultApiBaseUrl();
+  });
   const [role, setRole] = useState<UserRole>(APP_DEFAULT_ROLE);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [errorDetails, setErrorDetails] = useState('');
+
+  useEffect(() => {
+    if (APP_BACKEND_MODE === 'firebase') {
+      clearSavedServerUrl();
+    }
+  }, []);
 
   useEffect(() => {
     if (!isMobileFirebaseReady) {
@@ -299,7 +311,11 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAll = useCallback(
     async (overrideUrl?: string) => {
-      if (isMobileFirebaseReady) {
+      if (APP_BACKEND_MODE === 'firebase') {
+        if (!isMobileFirebaseReady) {
+          setError('Firebase client configuration is missing in this build.');
+          setErrorDetails('Expected EXPO_PUBLIC_FIREBASE_* config for bolkirana-market-2026.');
+        }
         setLoading(false);
         return;
       }
@@ -383,7 +399,7 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       setSelectedShopId(id);
       setCart([]);
-      if (isMobileFirebaseReady) return;
+      if (APP_BACKEND_MODE === 'firebase') return;
       try {
         const res = await apiFetch<{ products: Product[] }>(apiUrl, `/api/shops/${id}/products`, { role: 'CUSTOMER' });
         setProducts(res.products);

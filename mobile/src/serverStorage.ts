@@ -71,3 +71,24 @@ export function saveServerUrl(url: string): void {
     // Preserve UI flow if filesystem write is restricted
   }
 }
+
+/**
+ * Clears any legacy Express LAN URL saved by older installs (e.g. v1.0.1)
+ * so Firebase builds never retain or surface a local 192.168.x.x address.
+ */
+export function clearSavedServerUrl(): void {
+  try {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined') {
+        window.localStorage?.removeItem(STORAGE_KEY);
+      }
+      return;
+    }
+    const file = getNativeConfigFile();
+    if (file && file.exists) {
+      file.delete();
+    }
+  } catch {
+    // non-fatal
+  }
+}

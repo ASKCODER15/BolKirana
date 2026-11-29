@@ -75,12 +75,30 @@ const withNetworkSecurityPolicy: ConfigPlugin = (cfg) => {
 };
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  const firebaseCfg = {
+    apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
+    authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || '',
+    projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || '',
+    storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || '',
+    messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '',
+    appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
+  };
+
+  if (
+    backendMode === 'firebase' &&
+    (!firebaseCfg.apiKey || !firebaseCfg.authDomain || !firebaseCfg.projectId)
+  ) {
+    throw new Error(
+      'BolKirana Firebase build misconfigured: EXPO_PUBLIC_FIREBASE_API_KEY, EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN, and EXPO_PUBLIC_FIREBASE_PROJECT_ID are required when EXPO_PUBLIC_BACKEND_MODE=firebase.'
+    );
+  }
+
   const base: ExpoConfig = {
     ...config,
     name: isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana',
     slug: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana-customer',
     scheme: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana',
-    version: '1.1.0',
+    version: '1.1.1',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
     icon: './assets/bolkirana-mark.jpg',
@@ -89,23 +107,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
       lockRole: true,
       backendMode,
-      apiUrl: process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000',
-      suggestedLanUrl: process.env.EXPO_PUBLIC_LAN_API_URL || '',
+      apiUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000') : '',
+      suggestedLanUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_LAN_API_URL || '') : '',
       allowLanCleartext,
-      firebase: {
-        apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
-        authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || '',
-        projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || '',
-        storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || '',
-        messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '',
-        appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
-      },
+      firebase: firebaseCfg,
     },
     android: {
       package: isShopkeeper
         ? 'com.askcoder15.bolkirana.shopkeeper'
         : 'com.askcoder15.bolkirana.customer',
-      versionCode: 3,
+      versionCode: 4,
       icon: './assets/bolkirana-mark.jpg',
       adaptiveIcon: {
         foregroundImage: './assets/bolkirana-mark.jpg',
