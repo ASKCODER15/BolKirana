@@ -1,0 +1,622 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — BolKirana Multi-Tenant Kirana Marketplace
+// ===============================================================
+//
+// Collection: users/{uid}
+//   - uid: string (required, immutable, == auth.uid, <= 128 chars)
+//   - role: string (required, immutable, 'CUSTOMER' | 'SHOPKEEPER')
+//   - displayName / name: string (optional, <= 100 chars)
+//   - email: string (optional, <= 254 chars)
+//   - phone: string (optional, <= 30 chars)
+//   - deliveryAddress / address: string (optional, <= 500 chars)
+//   - preferredLanguage: string (optional, <= 20 chars)
+//   - preferredStoreId / storeId: string (optional, <= 128 chars)
+//   - photoURL: string (optional, <= 1000 chars)
+//   - createdAt: timestamp | string (optional, immutable)
+//
+// Collection: stores/{storeId}
+//   - ownerId: string (required, immutable, == auth.uid on create, <= 128 chars)
+//   - name: string (optional, <= 150 chars)
+//   - ownerName: string (optional, <= 100 chars)
+//   - description: string (optional, <= 1000 chars)
+//   - address: string (optional, <= 500 chars)
+//   - phone: string (optional, <= 30 chars)
+//   - upiId: string (optional, <= 100 chars)
+//   - distanceText: string (optional, <= 64 chars)
+//   - prepTimeMinutes: number (optional, 0..1440)
+//   - rating: number (optional, 0..5)
+//   - pickupEnabled / deliveryEnabled / active / isOpen: bool (optional)
+//   - createdAt: timestamp | string (optional, immutable)
+//
+// Collection: products/{productId}
+//   - ownerId: string (required, immutable, == auth.uid on create, <= 128 chars)
+//   - storeId: string (optional, immutable if set, <= 128 chars)
+//   - pricePaise: int (required, > 0, <= 100000000)
+//   - stockQuantity: number (required, >= 0, <= 1000000)
+//   - name / localName: string (optional, <= 150 chars)
+//   - category: string (optional, <= 80 chars)
+//   - unit: string (optional, <= 40 chars)
+//   - description: string (optional, <= 500 chars)
+//   - imageUrl: string (optional, <= 1000 chars)
+//   - lowStockThreshold / reservedQuantity: number (optional, 0..1000000)
+//   - isAvailable: bool (optional)
+//   - createdAt: timestamp | string (optional, immutable)
+//
+// Collection: orders/{orderId}
+//   - customerId: string (required, immutable, == auth.uid on create, <= 128 chars)
+//   - storeId: string (required, immutable, <= 128 chars)
+//   - storeOwnerId: string (required, immutable, <= 128 chars)
+//   - status: string (required, state-machine controlled)
+//   - paymentStatus: string (required, 'UNPAID' | 'PENDING_VERIFICATION' | 'VERIFIED_PAID' | 'REFUNDED')
+//   - totalPaise: int (required, > 0, <= 100000000)
+//   - items: list (required, size 1..100)
+//   - createdAt: timestamp | string (optional, immutable)
+//
+// Collection: order_events/{eventId} (append-only audit log)
+//   - orderId, actorId, customerId, storeOwnerId: string (required, <= 128 chars)
+//   - eventType / fromStatus / toStatus: string (optional, <= 64 chars)
+//   - note: string (optional, <= 1000 chars)
+//
+// Collection: receipts/{receiptId} (immutable snapshots)
+//   - orderId, customerId, storeOwnerId: string (required, <= 128 chars)
+//   - finalAmountPaise: int (required, > 0, <= 100000000)
+//   - items: list (optional, size <= 100)
+//
+// Collection: customer_responses/{responseId} (immutable)
+//   - orderId, customerId, storeOwnerId: string (required, <= 128 chars)
+//   - responseType: string (required, 'CONFIRM_ORDER' | 'ACCEPT_PROPOSED_CHANGES' | 'REQUEST_CHANGES' | 'CANCEL_ORDER')
+//
+// Collection: payments/{paymentId}
+//   - orderId, customerId, storeId, storeOwnerId: string (required, immutable, <= 128 chars)
+//   - paymentStatus: string (required, 'UNPAID' | 'PENDING_VERIFICATION' | 'VERIFIED_PAID' | 'REFUNDED')
+//   - expectedAmountPaise: int (required, > 0, <= 100000000)
+//   - verifiedBy: string (required == auth.uid when transitioning to 'VERIFIED_PAID')
+//
+// Collection: notifications/{notifId}
+//   - recipientId, senderId: string (required, <= 128 chars)
+//   - read: bool (optional; recipient may only update 'read' and 'readAt')
+//
+// Collection: udhaar_ledger/{entryId} (append-only credit ledger)
+//   - customerId, storeOwnerId: string (required, <= 128 chars)
+//   - entryType: string (required, 'CHARGE' | 'PAYMENT')
+//   - amountPaise: int (required, > 0, <= 100000000)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is bool;
+    }
+
+    function isValidOptionalTime(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() <= 64);
+    }
+
+    function isImmutableIfPresent(field) {
+      return !(field in resource.data) ||
+        request.resource.data[field] == resource.data[field];
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isParticipant(data) {
+      return isAuthenticated() &&
+        (data.customerId == request.auth.uid || data.storeOwnerId == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return data.keys().size() <= 30 &&
+        hasRequiredFields(data, ['uid', 'role']) &&
+        data.uid == uid &&
+        isNonEmptyString(data.uid, 128) &&
+        data.role in ['CUSTOMER', 'SHOPKEEPER'] &&
+        isValidOptionalString(data, 'displayName', 100) &&
+        isValidOptionalString(data, 'name', 100) &&
+        isValidOptionalString(data, 'email', 254) &&
+        isValidOptionalString(data, 'phone', 30) &&
+        isValidOptionalString(data, 'deliveryAddress', 500) &&
+        isValidOptionalString(data, 'address', 500) &&
+        isValidOptionalString(data, 'preferredLanguage', 20) &&
+        isValidOptionalString(data, 'preferredStoreId', 128) &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalString(data, 'photoURL', 1000) &&
+        isValidOptionalTime(data, 'createdAt') &&
+        isValidOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidStore(data) {
+      return data.keys().size() <= 40 &&
+        hasRequiredFields(data, ['ownerId']) &&
+        isNonEmptyString(data.ownerId, 128) &&
+        isValidOptionalString(data, 'name', 150) &&
+        isValidOptionalString(data, 'ownerName', 100) &&
+        isValidOptionalString(data, 'description', 1000) &&
+        isValidOptionalString(data, 'address', 500) &&
+        isValidOptionalString(data, 'phone', 30) &&
+        isValidOptionalString(data, 'upiId', 100) &&
+        isValidOptionalString(data, 'distanceText', 64) &&
+        isValidOptionalNumber(data, 'prepTimeMinutes', 0, 1440) &&
+        isValidOptionalNumber(data, 'rating', 0, 5) &&
+        isValidOptionalBool(data, 'pickupEnabled') &&
+        isValidOptionalBool(data, 'deliveryEnabled') &&
+        isValidOptionalBool(data, 'active') &&
+        isValidOptionalBool(data, 'isOpen') &&
+        isValidOptionalTime(data, 'createdAt') &&
+        isValidOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidProduct(data) {
+      return data.keys().size() <= 35 &&
+        hasRequiredFields(data, ['ownerId', 'pricePaise', 'stockQuantity']) &&
+        isNonEmptyString(data.ownerId, 128) &&
+        data.pricePaise is int &&
+        data.pricePaise > 0 &&
+        data.pricePaise <= 100000000 &&
+        data.stockQuantity is number &&
+        data.stockQuantity >= 0 &&
+        data.stockQuantity <= 1000000 &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalString(data, 'name', 150) &&
+        isValidOptionalString(data, 'localName', 150) &&
+        isValidOptionalString(data, 'category', 80) &&
+        isValidOptionalString(data, 'unit', 40) &&
+        isValidOptionalString(data, 'description', 500) &&
+        isValidOptionalString(data, 'imageUrl', 1000) &&
+        isValidOptionalNumber(data, 'lowStockThreshold', 0, 1000000) &&
+        isValidOptionalNumber(data, 'reservedQuantity', 0, 1000000) &&
+        isValidOptionalBool(data, 'isAvailable') &&
+        isValidOptionalTime(data, 'createdAt') &&
+        isValidOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidOrderStatus(status) {
+      return status in [
+        'PENDING_STORE_REVIEW',
+        'AWAITING_CUSTOMER_CONFIRMATION',
+        'PROPOSAL_SENT',
+        'CONFIRMED',
+        'PREPARING',
+        'READY_FOR_PICKUP',
+        'OUT_FOR_DELIVERY',
+        'COMPLETED',
+        'REJECTED',
+        'CANCELLED'
+      ];
+    }
+
+    function isValidPaymentStatus(paymentStatus) {
+      return paymentStatus in [
+        'UNPAID',
+        'PENDING_VERIFICATION',
+        'VERIFIED_PAID',
+        'REFUNDED'
+      ];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().size() <= 50 &&
+        hasRequiredFields(data, [
+          'customerId',
+          'storeId',
+          'storeOwnerId',
+          'status',
+          'paymentStatus',
+          'totalPaise',
+          'items'
+        ]) &&
+        isNonEmptyString(data.customerId, 128) &&
+        isNonEmptyString(data.storeId, 128) &&
+        isNonEmptyString(data.storeOwnerId, 128) &&
+        isValidOrderStatus(data.status) &&
+        isValidPaymentStatus(data.paymentStatus) &&
+        data.totalPaise is int &&
+        data.totalPaise > 0 &&
+        data.totalPaise <= 100000000 &&
+        data.items is list &&
+        data.items.size() > 0 &&
+        data.items.size() <= 100 &&
+        isValidOptionalInt(data, 'subtotalPaise', 0, 100000000) &&
+        isValidOptionalString(data, 'orderNumber', 64) &&
+        isValidOptionalString(data, 'storeName', 150) &&
+        isValidOptionalString(data, 'customerName', 100) &&
+        isValidOptionalString(data, 'customerPhone', 30) &&
+        isValidOptionalString(data, 'deliveryAddress', 500) &&
+        isValidOptionalString(data, 'fulfillmentType', 32) &&
+        isValidOptionalString(data, 'paymentMethod', 32) &&
+        isValidOptionalString(data, 'customerNote', 1000) &&
+        isValidOptionalString(data, 'proposalNote', 1000) &&
+        isValidOptionalTime(data, 'createdAt') &&
+        isValidOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidCustomerOrderUpdate() {
+      let prevStatus = resource.data.status;
+      let nextStatus = request.resource.data.status;
+      let prevPay = resource.data.paymentStatus;
+      let nextPay = request.resource.data.paymentStatus;
+
+      let validPaymentChange =
+        (nextPay == prevPay) ||
+        (prevPay == 'UNPAID' && nextPay == 'PENDING_VERIFICATION');
+
+      let validStatusChange =
+        (nextStatus == prevStatus) ||
+        (prevStatus in ['AWAITING_CUSTOMER_CONFIRMATION', 'PROPOSAL_SENT'] &&
+          nextStatus in ['CONFIRMED', 'PENDING_STORE_REVIEW', 'CANCELLED']) ||
+        (prevStatus == 'PENDING_STORE_REVIEW' && nextStatus == 'CANCELLED');
+
+      return resource.data.customerId == request.auth.uid &&
+        validPaymentChange &&
+        validStatusChange;
+    }
+
+    function isValidShopkeeperOrderUpdate() {
+      let prevStatus = resource.data.status;
+      let nextStatus = request.resource.data.status;
+      let prevPay = resource.data.paymentStatus;
+      let nextPay = request.resource.data.paymentStatus;
+
+      let validPaymentChange =
+        (nextPay == prevPay) ||
+        (nextPay in ['VERIFIED_PAID', 'REFUNDED']);
+
+      let validStatusChange =
+        (nextStatus == prevStatus) ||
+        (prevStatus == 'PENDING_STORE_REVIEW' &&
+          nextStatus in ['AWAITING_CUSTOMER_CONFIRMATION', 'PROPOSAL_SENT', 'REJECTED']) ||
+        (prevStatus == 'CONFIRMED' &&
+          nextStatus in ['PREPARING', 'CANCELLED']) ||
+        (prevStatus == 'PREPARING' &&
+          nextStatus in ['READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'CANCELLED']) ||
+        (prevStatus == 'READY_FOR_PICKUP' &&
+          nextStatus in ['OUT_FOR_DELIVERY', 'COMPLETED']) ||
+        (prevStatus == 'OUT_FOR_DELIVERY' &&
+          nextStatus == 'COMPLETED');
+
+      return resource.data.storeOwnerId == request.auth.uid &&
+        validPaymentChange &&
+        validStatusChange;
+    }
+
+    function isValidOrderEvent(data) {
+      return data.keys().size() <= 30 &&
+        hasRequiredFields(data, ['orderId', 'actorId', 'customerId', 'storeOwnerId']) &&
+        isNonEmptyString(data.orderId, 128) &&
+        isNonEmptyString(data.actorId, 128) &&
+        isNonEmptyString(data.customerId, 128) &&
+        isNonEmptyString(data.storeOwnerId, 128) &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalString(data, 'eventType', 64) &&
+        isValidOptionalString(data, 'actorRole', 32) &&
+        isValidOptionalString(data, 'fromStatus', 64) &&
+        isValidOptionalString(data, 'toStatus', 64) &&
+        isValidOptionalString(data, 'note', 1000) &&
+        isValidOptionalTime(data, 'createdAt');
+    }
+
+    function isValidReceipt(data) {
+      return data.keys().size() <= 35 &&
+        hasRequiredFields(data, ['orderId', 'customerId', 'storeOwnerId', 'finalAmountPaise']) &&
+        isNonEmptyString(data.orderId, 128) &&
+        isNonEmptyString(data.customerId, 128) &&
+        isNonEmptyString(data.storeOwnerId, 128) &&
+        data.finalAmountPaise is int &&
+        data.finalAmountPaise > 0 &&
+        data.finalAmountPaise <= 100000000 &&
+        (!('items' in data) || data.items == null || (data.items is list && data.items.size() <= 100)) &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalString(data, 'storeName', 150) &&
+        isValidOptionalString(data, 'customerName', 100) &&
+        isValidOptionalString(data, 'receiptNumber', 64) &&
+        isValidOptionalString(data, 'note', 1000) &&
+        isValidOptionalTime(data, 'createdAt');
+    }
+
+    function isValidCustomerResponse(data) {
+      return data.keys().size() <= 25 &&
+        hasRequiredFields(data, ['orderId', 'customerId', 'storeOwnerId', 'responseType']) &&
+        isNonEmptyString(data.orderId, 128) &&
+        isNonEmptyString(data.customerId, 128) &&
+        isNonEmptyString(data.storeOwnerId, 128) &&
+        data.responseType in [
+          'CONFIRM_ORDER',
+          'ACCEPT_PROPOSED_CHANGES',
+          'REQUEST_CHANGES',
+          'CANCEL_ORDER'
+        ] &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalString(data, 'note', 1000) &&
+        isValidOptionalString(data, 'message', 1000) &&
+        isValidOptionalTime(data, 'createdAt');
+    }
+
+    function isValidPayment(data) {
+      return data.keys().size() <= 30 &&
+        hasRequiredFields(data, [
+          'orderId',
+          'customerId',
+          'storeId',
+          'storeOwnerId',
+          'paymentStatus',
+          'expectedAmountPaise'
+        ]) &&
+        isNonEmptyString(data.orderId, 128) &&
+        isNonEmptyString(data.customerId, 128) &&
+        isNonEmptyString(data.storeId, 128) &&
+        isNonEmptyString(data.storeOwnerId, 128) &&
+        isValidPaymentStatus(data.paymentStatus) &&
+        data.expectedAmountPaise is int &&
+        data.expectedAmountPaise > 0 &&
+        data.expectedAmountPaise <= 100000000 &&
+        isValidOptionalString(data, 'method', 32) &&
+        isValidOptionalString(data, 'upiRef', 100) &&
+        isValidOptionalString(data, 'utr', 100) &&
+        isValidOptionalString(data, 'referenceId', 100) &&
+        isValidOptionalString(data, 'verifiedBy', 128) &&
+        isValidOptionalString(data, 'note', 500) &&
+        isValidOptionalTime(data, 'createdAt') &&
+        isValidOptionalTime(data, 'updatedAt') &&
+        isValidOptionalTime(data, 'verifiedAt');
+    }
+
+    function isValidCustomerPaymentUpdate() {
+      return resource.data.customerId == request.auth.uid &&
+        resource.data.paymentStatus == 'UNPAID' &&
+        request.resource.data.paymentStatus == 'PENDING_VERIFICATION' &&
+        request.resource.data.expectedAmountPaise == resource.data.expectedAmountPaise;
+    }
+
+    function isValidShopkeeperPaymentUpdate() {
+      let prevPay = resource.data.paymentStatus;
+      let nextPay = request.resource.data.paymentStatus;
+      let amountUnchanged =
+        request.resource.data.expectedAmountPaise == resource.data.expectedAmountPaise;
+
+      let revisionWhileUnpaid =
+        prevPay == 'UNPAID' && nextPay == 'UNPAID';
+      let verifyPaid =
+        nextPay == 'VERIFIED_PAID' &&
+        'verifiedBy' in request.resource.data &&
+        request.resource.data.verifiedBy == request.auth.uid &&
+        amountUnchanged;
+      let markRefunded =
+        nextPay == 'REFUNDED' &&
+        amountUnchanged;
+
+      return resource.data.storeOwnerId == request.auth.uid &&
+        (revisionWhileUnpaid || verifyPaid || markRefunded);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().size() <= 25 &&
+        hasRequiredFields(data, ['recipientId', 'senderId']) &&
+        isNonEmptyString(data.recipientId, 128) &&
+        isNonEmptyString(data.senderId, 128) &&
+        isValidOptionalString(data, 'title', 200) &&
+        isValidOptionalString(data, 'body', 1000) &&
+        isValidOptionalString(data, 'message', 1000) &&
+        isValidOptionalString(data, 'type', 64) &&
+        isValidOptionalString(data, 'orderId', 128) &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalBool(data, 'read') &&
+        isValidOptionalTime(data, 'readAt') &&
+        isValidOptionalTime(data, 'createdAt');
+    }
+
+    function isValidUdhaarEntry(data) {
+      return data.keys().size() <= 25 &&
+        hasRequiredFields(data, ['customerId', 'storeOwnerId', 'entryType', 'amountPaise']) &&
+        isNonEmptyString(data.customerId, 128) &&
+        isNonEmptyString(data.storeOwnerId, 128) &&
+        data.entryType in ['CHARGE', 'PAYMENT'] &&
+        data.amountPaise is int &&
+        data.amountPaise > 0 &&
+        data.amountPaise <= 100000000 &&
+        isValidOptionalString(data, 'storeId', 128) &&
+        isValidOptionalString(data, 'customerName', 100) &&
+        isValidOptionalString(data, 'relatedOrderId', 128) &&
+        isValidOptionalString(data, 'orderId', 128) &&
+        isValidOptionalString(data, 'note', 500) &&
+        isValidOptionalTime(data, 'createdAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User profiles (PII-protected; owner-only read; immutable role)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        uidUnchanged() &&
+        isValidUser(request.resource.data, uid);
+      allow update: if isOwner(uid) &&
+        uidNotModified() &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.role == resource.data.role &&
+        isImmutableIfPresent('createdAt') &&
+        isValidUser(request.resource.data, uid);
+      allow delete: if false;
+    }
+
+    // 2. Storefronts (publicly browsable; owner-managed)
+    match /stores/{storeId} {
+      allow read: if true;
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        isValidStore(request.resource.data);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        isImmutableIfPresent('createdAt') &&
+        isValidStore(request.resource.data);
+      allow delete: if false;
+    }
+
+    // 3. Product catalogue (publicly browsable; owner-managed)
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        isValidProduct(request.resource.data);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        isImmutableIfPresent('storeId') &&
+        isImmutableIfPresent('createdAt') &&
+        isValidProduct(request.resource.data);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid;
+    }
+
+    // 4. Orders (strict customer + storeOwner isolation; role-enforced state machine)
+    match /orders/{orderId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if isAuthenticated() &&
+        request.resource.data.customerId == request.auth.uid &&
+        request.resource.data.status == 'PENDING_STORE_REVIEW' &&
+        request.resource.data.paymentStatus == 'UNPAID' &&
+        isValidOrder(request.resource.data);
+      allow update: if isAuthenticated() &&
+        areImmutableFieldsUnchanged(['customerId', 'storeId', 'storeOwnerId']) &&
+        isImmutableIfPresent('createdAt') &&
+        isValidOrder(request.resource.data) &&
+        (isValidCustomerOrderUpdate() || isValidShopkeeperOrderUpdate());
+      allow delete: if false;
+    }
+
+    // 5. Order Events (append-only audit log)
+    match /order_events/{eventId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if isAuthenticated() &&
+        request.resource.data.actorId == request.auth.uid &&
+        isParticipant(request.resource.data) &&
+        isValidOrderEvent(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 6. Receipts (immutable historical snapshots created by shopkeeper)
+    match /receipts/{receiptId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if isAuthenticated() &&
+        request.resource.data.storeOwnerId == request.auth.uid &&
+        isValidReceipt(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 7. Customer Responses (immutable proposal/order decisions by customer)
+    match /customer_responses/{responseId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if isAuthenticated() &&
+        request.resource.data.customerId == request.auth.uid &&
+        isValidCustomerResponse(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 8. Payments (strict state machine; customer cannot self-verify or refund)
+    match /payments/{paymentId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if isAuthenticated() &&
+        request.resource.data.customerId == request.auth.uid &&
+        request.resource.data.paymentStatus == 'UNPAID' &&
+        isValidPayment(request.resource.data);
+      allow update: if isAuthenticated() &&
+        areImmutableFieldsUnchanged(['orderId', 'customerId', 'storeId', 'storeOwnerId']) &&
+        isImmutableIfPresent('createdAt') &&
+        isValidPayment(request.resource.data) &&
+        (isValidCustomerPaymentUpdate() || isValidShopkeeperPaymentUpdate());
+      allow delete: if false;
+    }
+
+    // 9. Notifications (recipient-only read; recipient may only mark read/readAt)
+    match /notifications/{notifId} {
+      allow read: if isAuthenticated() &&
+        resource.data.recipientId == request.auth.uid;
+      allow create: if isAuthenticated() &&
+        request.resource.data.senderId == request.auth.uid &&
+        isValidNotification(request.resource.data);
+      allow update: if isAuthenticated() &&
+        resource.data.recipientId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']) &&
+        isValidNotification(request.resource.data);
+      allow delete: if false;
+    }
+
+    // 10. Udhaar Ledger (append-only credit ledger written by shopkeeper)
+    match /udhaar_ledger/{entryId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if isAuthenticated() &&
+        request.resource.data.storeOwnerId == request.auth.uid &&
+        isValidUdhaarEntry(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 11. Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

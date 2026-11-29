@@ -7,6 +7,10 @@ export type FulfillmentType = 'PICKUP' | 'DELIVERY';
 export type OrderSource = 'VOICE' | 'TEXT' | 'MANUAL' | 'RATION';
 export type OrderStatus =
   | 'PENDING'
+  | 'PENDING_STORE_REVIEW'
+  | 'AWAITING_CUSTOMER_CONFIRMATION'
+  | 'PROPOSAL_SENT'
+  | 'CONFIRMED'
   | 'ACCEPTED'
   | 'PREPARING'
   | 'READY_FOR_PICKUP'
@@ -14,6 +18,24 @@ export type OrderStatus =
   | 'COMPLETED'
   | 'REJECTED'
   | 'CANCELLED';
+
+export type PaymentMethodType =
+  | 'CASH_ON_DELIVERY'
+  | 'PAY_AT_PICKUP'
+  | 'UPI'
+  | 'UDHAAR';
+
+export type StructuredPaymentStatus =
+  | 'UNPAID'
+  | 'PENDING_VERIFICATION'
+  | 'VERIFIED_PAID'
+  | 'REFUNDED';
+
+export type CustomerResponseType =
+  | 'CONFIRM_ORDER'
+  | 'ACCEPT_PROPOSED_CHANGES'
+  | 'REQUEST_CHANGES'
+  | 'CANCEL_ORDER';
 
 export type InventoryMovementReason =
   | 'MANUAL_ADJUSTMENT'
@@ -59,6 +81,24 @@ export function canTransitionOrderStatus(
   switch (current) {
     case 'PENDING':
       return next === 'ACCEPTED' || next === 'REJECTED' || next === 'CANCELLED';
+    case 'PENDING_STORE_REVIEW':
+      return (
+        next === 'AWAITING_CUSTOMER_CONFIRMATION' ||
+        next === 'PROPOSAL_SENT' ||
+        next === 'ACCEPTED' ||
+        next === 'REJECTED' ||
+        next === 'CANCELLED'
+      );
+    case 'AWAITING_CUSTOMER_CONFIRMATION':
+    case 'PROPOSAL_SENT':
+      return (
+        next === 'CONFIRMED' ||
+        next === 'PENDING_STORE_REVIEW' ||
+        next === 'PROPOSAL_SENT' ||
+        next === 'REJECTED' ||
+        next === 'CANCELLED'
+      );
+    case 'CONFIRMED':
     case 'ACCEPTED':
       return next === 'PREPARING' || next === 'CANCELLED';
     case 'PREPARING':
@@ -94,9 +134,37 @@ export function createDatabase(dbPath?: string): DatabaseSync {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   initSchema(db);
+  ensureProductUpgradeColumns(db);
   seedIfEmpty(db);
   ensureMarathiAliasesAndUdhaarSeed(db);
   return db;
+}
+
+function safeAddColumn(db: DatabaseSync, table: string, colDef: string): void {
+  try {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${colDef};`);
+  } catch {
+    // Column already exists on upgraded database
+  }
+}
+
+function ensureProductUpgradeColumns(db: DatabaseSync): void {
+  safeAddColumn(db, 'users', "email TEXT DEFAULT ''");
+  safeAddColumn(db, 'users', "password_hash TEXT DEFAULT ''");
+  safeAddColumn(db, 'users', "store_id TEXT DEFAULT ''");
+  safeAddColumn(db, 'users', "account_status TEXT NOT NULL DEFAULT 'ACTIVE'");
+
+  safeAddColumn(db, 'shops', "owner_id TEXT DEFAULT ''");
+  safeAddColumn(db, 'shops', "upi_id TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'shops', "opening_hours TEXT NOT NULL DEFAULT '7:00 AM - 10:00 PM'");
+  safeAddColumn(db, 'shops', "service_area TEXT NOT NULL DEFAULT 'Within 2 km'");
+
+  safeAddColumn(db, 'orders', 'delivery_charge_paise INTEGER NOT NULL DEFAULT 0');
+  safeAddColumn(db, 'orders', "proposal_note TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', "rejection_reason TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', 'revision_count INTEGER NOT NULL DEFAULT 0');
+  safeAddColumn(db, 'orders', "proposed_items_json TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', 'is_demo INTEGER NOT NULL DEFAULT 1');
 }
 
 export function runInTransaction<T>(db: DatabaseSync, fn: () => T): T {
@@ -303,6 +371,92 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_udhaar_shop_cust ON udhaar_ledger(shop_id, customer_id);
+
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK(role IN ('CUSTOMER', 'SHOPKEEPER')),
+      store_id TEXT NOT NULL DEFAULT '',
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+
+    CREATE TABLE IF NOT EXISTS order_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events(order_id);
+
+    CREATE TABLE IF NOT EXISTS receipts (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      order_number TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      shop_name TEXT NOT NULL,
+      shop_address TEXT NOT NULL DEFAULT '',
+      shop_phone TEXT NOT NULL DEFAULT '',
+      customer_name TEXT NOT NULL,
+      items_snapshot_json TEXT NOT NULL,
+      subtotal_paise INTEGER NOT NULL,
+      delivery_charge_paise INTEGER NOT NULL DEFAULT 0,
+      final_amount_paise INTEGER NOT NULL,
+      payment_method TEXT NOT NULL,
+      status TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_receipts_order ON receipts(order_id);
+
+    CREATE TABLE IF NOT EXISTS payments (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+      customer_id TEXT NOT NULL,
+      shop_id TEXT NOT NULL REFERENCES shops(id),
+      payment_method TEXT NOT NULL,
+      expected_amount_paise INTEGER NOT NULL,
+      payment_status TEXT NOT NULL CHECK(payment_status IN ('UNPAID', 'PENDING_VERIFICATION', 'VERIFIED_PAID', 'REFUNDED')),
+      upi_id TEXT NOT NULL DEFAULT '',
+      gateway_reference TEXT NOT NULL DEFAULT '',
+      customer_marked_sent_at TEXT,
+      verified_by TEXT,
+      verified_at TEXT,
+      refund_status TEXT NOT NULL DEFAULT 'NONE',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_payments_shop ON payments(shop_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_customer ON payments(customer_id);
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recipient_user_id TEXT NOT NULL DEFAULT '',
+      recipient_shop_id TEXT NOT NULL DEFAULT '',
+      order_id TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'ORDER',
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(recipient_user_id);
+    CREATE INDEX IF NOT EXISTS idx_notifications_shop ON notifications(recipient_shop_id);
+
+    CREATE TABLE IF NOT EXISTS customer_responses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      receipt_id TEXT NOT NULL DEFAULT '',
+      customer_id TEXT NOT NULL,
+      response_type TEXT NOT NULL CHECK(response_type IN ('CONFIRM_ORDER', 'ACCEPT_PROPOSED_CHANGES', 'REQUEST_CHANGES', 'CANCEL_ORDER')),
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_responses_order ON customer_responses(order_id);
   `);
 }
 

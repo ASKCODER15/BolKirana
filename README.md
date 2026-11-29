@@ -1,6 +1,17 @@
 # BolKirana — बोलकिराना
 
-**Voice-first Indian neighbourhood marketplace** connecting households with their local kirana dukaan. Built with a shared **SQLite (WAL)** backend, dual **Customer & Shopkeeper** experiences, **7-language voice ordering** with cross-language semantic deduplication, **Shopkeeper TTS & confirmed voice operations**, **transactional Bahi-Khata (Udhaar ledger)**, and a standalone **Expo SDK 58 Android-first mobile companion**.
+**Live Public Website (Firebase Spark Free Hosting):** https://bolkirana-market-2026.web.app  
+**Android Customer App (`v1.0.1` APK — Express/SQLite Backend):** https://github.com/ASKCODER15/BolKirana/releases/download/v1.0.1/BolKirana-Customer.apk  
+**Android Shopkeeper / Dukaan App (`v1.0.1` APK — Express/SQLite Backend):** https://github.com/ASKCODER15/BolKirana/releases/download/v1.0.1/BolKirana-Dukaan.apk  
+**GitHub Release `v1.0.1`:** https://github.com/ASKCODER15/BolKirana/releases/tag/v1.0.1
+
+> **Important Backend Note for Android v1.0.1 APKs:** The current `v1.0.1` Android APKs connect to the **Express + SQLite** backend (`http://<LAN-IP>:3000` or HTTPS server), **not** Firebase. The public web app at `https://bolkirana-market-2026.web.app` uses Firebase Auth + Cloud Firestore. Migrating both Android apps to Firebase Auth + Cloud Firestore is planned as a separate release without overwriting `v1.0.1`.
+
+**Voice-first Indian neighbourhood marketplace** connecting households with their local kirana dukaan. Supports real **Customer & Shopkeeper accounts**, live **order proposals & Kirana Parchi receipt replies**, verified **Cash on Delivery & manual UPI payment verification**, **7-language voice ordering** with cross-language semantic deduplication, real-time notifications, and standalone **Expo SDK 58 Android APKs**.
+
+### Dual-Mode Architecture
+- **Public Cloud Website (`https://bolkirana-market-2026.web.app`):** Runs 100% on **Firebase's no-cost Spark plan** using **Firebase Hosting**, **Firebase Authentication** (Email/Password), and **Cloud Firestore** (`asia-south1`, real-time `onSnapshot` sync + strict `firestore.rules` RBAC across 10 collections: `users`, `stores`, `products`, `orders`, `order_events`, `receipts`, `customer_responses`, `payments`, `notifications`, `udhaar_ledger`).
+- **Local / Hackathon Offline Stack (`docker compose up` on port `3000`):** Runs the **Express 5 + Node.js 22 + embedded SQLite (WAL)** backend with zero required API keys, scrypt-hashed Auth, SSE real-time events, and full offline demo mode.
 
 ---
 

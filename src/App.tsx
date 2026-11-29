@@ -55,11 +55,27 @@ import {
   ShopkeeperKhataView,
   ShopkeeperCustomersView,
 } from './components/ShopkeeperViews';
+import { ProductExperience } from './components/ProductExperience';
+import { isFirebaseConfigured } from './services/firebaseClient';
 
 type CustomerTab = 'home' | 'voice' | 'orders' | 'ration' | 'budget' | 'profile';
 type ShopkeeperTab = 'dashboard' | 'orders' | 'inventory' | 'assistant' | 'insights' | 'khata' | 'customers';
 
 export function App() {
+  const [useOfflineDemo, setUseOfflineDemo] = useState(false);
+
+  if (isFirebaseConfigured || !useOfflineDemo) {
+    return (
+      <ProductExperience
+        onEnterOfflineDemo={isFirebaseConfigured ? undefined : () => setUseOfflineDemo(true)}
+      />
+    );
+  }
+
+  return <OfflineDemoApp />;
+}
+
+function OfflineDemoApp() {
   const [role, setRole] = useState<UserRole>('CUSTOMER');
   const [customerTab, setCustomerTab] = useState<CustomerTab>('home');
   const [shopTab, setShopTab] = useState<ShopkeeperTab>('dashboard');

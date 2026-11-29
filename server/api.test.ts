@@ -559,4 +559,216 @@ describe('BolKirana Backend & Business Logic Acceptance Suite', () => {
       assert.ok(totalPaise > 0, `Total paise should be positive for ${c.lang}`);
     }
   });
+
+  it('29. Real Auth + Full Order Proposal, Receipt Response, COD/UPI Payment Verification & Strict RBAC Isolation', async () => {
+    const authReq = async (
+      path: string,
+      opts: { method?: string; token?: string; body?: unknown } = {}
+    ) => {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method: opts.method ?? 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
+        },
+        ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      });
+      const json = await res.json().catch(() => ({}));
+      return { status: res.status, json };
+    };
+
+    // 1. Register Shopkeeper A & Shopkeeper B + Customer A & Customer B
+    const shopA = await authReq('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'shopa@bolkirana.test',
+        password: 'password123',
+        displayName: 'Rajesh Kirana',
+        role: 'SHOPKEEPER',
+        storeName: 'Rajesh Super Kirana',
+        storeAddress: 'MG Road, Pune',
+        upiId: 'rajeshkirana@upi',
+      },
+    });
+    assert.equal(shopA.status, 201);
+    const shopAToken = shopA.json.token as string;
+    const shopAStoreId = shopA.json.store.id as string;
+
+    const shopB = await authReq('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'shopb@bolkirana.test',
+        password: 'password123',
+        displayName: 'Other Owner',
+        role: 'SHOPKEEPER',
+        storeName: 'Other Store',
+      },
+    });
+    assert.equal(shopB.status, 201);
+    const shopBToken = shopB.json.token as string;
+
+    const custA = await authReq('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'custa@bolkirana.test',
+        password: 'password123',
+        displayName: 'Priya Deshmukh',
+        role: 'CUSTOMER',
+        deliveryAddress: 'Flat 401, Kothrud, Pune',
+      },
+    });
+    assert.equal(custA.status, 201);
+    const custAToken = custA.json.token as string;
+
+    const custB = await authReq('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'custb@bolkirana.test',
+        password: 'password123',
+        displayName: 'Intruder Buyer',
+        role: 'CUSTOMER',
+      },
+    });
+    assert.equal(custB.status, 201);
+    const custBToken = custB.json.token as string;
+
+    // 2. Fetch Shop A's products
+    const prodRes = await authReq(`/api/shops/${shopAStoreId}/products`);
+    assert.equal(prodRes.status, 200);
+    const riceProd = prodRes.json.products.find((p: { name: string }) => p.name.includes('Basmati'));
+    const sugarProd = prodRes.json.products.find((p: { name: string }) => p.name.includes('Sugar'));
+    assert.ok(riceProd && sugarProd);
+
+    // 3. Reject invalid qty & out-of-stock
+    const badQty = await authReq('/api/v2/orders', {
+      method: 'POST',
+      token: custAToken,
+      body: { shopId: shopAStoreId, items: [{ productId: riceProd.id, quantity: -2 }] },
+    });
+    assert.equal(badQty.status, 400);
+
+    const oos = await authReq('/api/v2/orders', {
+      method: 'POST',
+      token: custAToken,
+      body: { shopId: shopAStoreId, items: [{ productId: riceProd.id, quantity: 999 }] },
+    });
+    assert.equal(oos.status, 400);
+
+    // 4. Customer A places order (idempotent) -> PENDING_STORE_REVIEW + UNPAID
+    const orderKey = `idem_v2_${Date.now()}`;
+    const ord1 = await authReq('/api/v2/orders', {
+      method: 'POST',
+      token: custAToken,
+      body: {
+        shopId: shopAStoreId,
+        items: [
+          { productId: riceProd.id, quantity: 2 },
+          { productId: sugarProd.id, quantity: 1 },
+        ],
+        fulfillmentType: 'DELIVERY',
+        paymentMethod: 'UPI',
+        idempotencyKey: orderKey,
+      },
+    });
+    assert.equal(ord1.status, 201);
+    assert.equal(ord1.json.order.status, 'PENDING_STORE_REVIEW');
+    assert.equal(ord1.json.order.payment.payment_status, 'UNPAID');
+    const orderId = ord1.json.order.id as string;
+
+    // Duplicate submission deduplicates cleanly
+    const ordDup = await authReq('/api/v2/orders', {
+      method: 'POST',
+      token: custAToken,
+      body: {
+        shopId: shopAStoreId,
+        items: [{ productId: riceProd.id, quantity: 2 }],
+        fulfillmentType: 'DELIVERY',
+        paymentMethod: 'UPI',
+        idempotencyKey: orderKey,
+      },
+    });
+    assert.equal(ordDup.status, 200);
+    assert.equal(ordDup.json.deduplicated, true);
+
+    // 5. RBAC isolation: Customer B & Shopkeeper B cannot view or mutate Order A
+    const custBRead = await authReq(`/api/v2/orders/${orderId}`, { token: custBToken });
+    assert.equal(custBRead.status, 403);
+    const shopBRead = await authReq(`/api/v2/orders/${orderId}`, { token: shopBToken });
+    assert.equal(shopBRead.status, 403);
+
+    // 6. Shopkeeper A proposes item quantity change (2 -> 1.5 kg rice) -> immutable receipt generated
+    const propRes = await authReq(`/api/v2/orders/${orderId}/propose`, {
+      method: 'POST',
+      token: shopAToken,
+      body: {
+        mode: 'REVISE',
+        items: [
+          { productId: riceProd.id, quantity: 1.5 },
+          { productId: sugarProd.id, quantity: 1 },
+        ],
+        deliveryChargePaise: 2000,
+        note: 'Only 1.5 kg Basmati Rice left today.',
+      },
+    });
+    assert.equal(propRes.status, 200);
+    assert.equal(propRes.json.order.status, 'PROPOSAL_SENT');
+    assert.equal(propRes.json.order.receipts.length, 1);
+    const lockedReceiptTotal = propRes.json.order.latestReceipt.final_amount_paise;
+    assert.equal(lockedReceiptTotal, Math.round(1.5 * 9800) + 4800 + 2000);
+
+    // 7. Customer A accepts proposed changes -> CONFIRMED (stock reserved)
+    const respRes = await authReq(`/api/v2/orders/${orderId}/respond`, {
+      method: 'POST',
+      token: custAToken,
+      body: { responseType: 'ACCEPT_PROPOSED_CHANGES', note: '1.5 kg is fine!' },
+    });
+    assert.equal(respRes.status, 200);
+    assert.equal(respRes.json.order.status, 'CONFIRMED');
+    assert.equal(respRes.json.order.responses.length, 1);
+
+    // 8. Customer A marks UPI sent -> ONLY PENDING_VERIFICATION (NOT VERIFIED_PAID!)
+    const sentRes = await authReq(`/api/v2/orders/${orderId}/payment/mark-sent`, {
+      method: 'POST',
+      token: custAToken,
+      body: { gatewayReference: 'UTR123456789' },
+    });
+    assert.equal(sentRes.status, 200);
+    assert.equal(sentRes.json.order.payment.payment_status, 'PENDING_VERIFICATION');
+
+    // Customer A cannot self-verify payment
+    const custSelfVerify = await authReq(`/api/v2/orders/${orderId}/payment/verify`, {
+      method: 'POST',
+      token: custAToken,
+      body: {},
+    });
+    assert.equal(custSelfVerify.status, 403);
+
+    // 9. Shopkeeper A verifies UPI payment -> VERIFIED_PAID with verified_by & verified_at
+    const verifyRes = await authReq(`/api/v2/orders/${orderId}/payment/verify`, {
+      method: 'POST',
+      token: shopAToken,
+      body: { gatewayReference: 'UTR123456789' },
+    });
+    assert.equal(verifyRes.status, 200);
+    assert.equal(verifyRes.json.order.payment.payment_status, 'VERIFIED_PAID');
+    assert.ok(verifyRes.json.order.payment.verified_by);
+    assert.ok(verifyRes.json.order.payment.verified_at);
+
+    // 10. Shopkeeper A completes order lifecycle
+    for (const st of ['PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'COMPLETED']) {
+      const step = await authReq(`/api/v2/orders/${orderId}/fulfillment`, {
+        method: 'PATCH',
+        token: shopAToken,
+        body: { status: st },
+      });
+      assert.equal(step.status, 200, `Failed moving to ${st}`);
+      assert.equal(step.json.order.status, st);
+    }
+
+    // 11. Notifications exist for both Shopkeeper A and Customer A
+    const custNotifs = await authReq('/api/v2/notifications', { token: custAToken });
+    const shopNotifs = await authReq('/api/v2/notifications', { token: shopAToken });
+    assert.ok(custNotifs.json.notifications.length >= 3);
+    assert.ok(shopNotifs.json.notifications.length >= 2);
+  });
 });

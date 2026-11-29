@@ -40,6 +40,7 @@ Thumbs.db
 *.tmp
 *.swp
 mobile/android/
+.firebase/
 
 # Built Android APK binaries (attach to GitHub Releases instead of Git history)
 artifacts/apk/*.apk

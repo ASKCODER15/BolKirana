@@ -28,12 +28,15 @@ import {
   type VendorRow,
   type ShopInsightsSnapshot,
 } from './nlp.js';
+import { registerProductRoutes } from './productRoutes.js';
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'https://bolkirana-market-2026.web.app',
+  'https://bolkirana-market-2026.firebaseapp.com',
 ];
 
 const ALLOWED_PAYMENT_STATUSES = new Set([
@@ -151,7 +154,7 @@ export function createApp(db: DatabaseSync) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,x-demo-role');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,x-demo-role');
       if (req.method === 'OPTIONS') {
         res.status(204).end();
         return;
@@ -1719,6 +1722,9 @@ export function createApp(db: DatabaseSync) {
     const totalBalancePaise = summary.reduce((sum, s) => sum + Math.max(0, Number(s.balance_paise) || 0), 0);
     res.json({ totalBalancePaise, summary, entries });
   });
+
+  // ==================== FULL PRODUCT AUTH, PROPOSALS, RECEIPTS, PAYMENTS & SSE ====================
+  registerProductRoutes(app, db);
 
   // ==================== SERVE BUILT FRONTEND ====================
   const distDir = path.resolve(process.cwd(), 'dist');
