@@ -20,6 +20,8 @@ import {
   interpretStockCommandOffline,
   interpretExpenseCommandOffline,
   interpretShopkeeperOrderCommand,
+  interpretShopkeeperVoiceCommand,
+  buildSmartBudgetAutoPlan,
   answerShopkeeperAssistantOffline,
   MAX_TRANSCRIPT_LENGTH,
   type ProductRow,
@@ -388,6 +390,36 @@ export function createApp(db: DatabaseSync) {
   app.get('/api/shops', (_req, res) => {
     const shops = db.prepare('SELECT * FROM shops WHERE active = 1 ORDER BY id ASC').all();
     res.json({ shops });
+  });
+
+  app.patch('/api/shops/:shopId', writeRateLimit, (req, res) => {
+    const shopId = String(req.params.shopId);
+    if (!requireShopkeeperScope(req, res, shopId)) return;
+    const existing = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId) as Record<string, unknown> | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Shop not found' });
+      return;
+    }
+    const body = req.body ?? {};
+    const nextName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : String(existing.name);
+    const nextPhone = typeof body.phone === 'string' && body.phone.trim() ? body.phone.trim().slice(0, 40) : String(existing.phone);
+    const nextAddress = typeof body.address === 'string' && body.address.trim() ? body.address.trim().slice(0, 200) : String(existing.address);
+    const nextDesc = typeof body.description === 'string' ? body.description.trim().slice(0, 240) : String(existing.description);
+    const nextPrep = typeof body.prep_time_minutes === 'number' && Number.isFinite(body.prep_time_minutes) && body.prep_time_minutes >= 5 && body.prep_time_minutes <= 120
+      ? Math.round(body.prep_time_minutes)
+      : Number(existing.prep_time_minutes);
+    const nextDelivery = typeof body.delivery_enabled === 'boolean'
+      ? (body.delivery_enabled ? 1 : 0)
+      : Number(existing.delivery_enabled);
+
+    db.prepare(`
+      UPDATE shops
+      SET name = ?, phone = ?, address = ?, description = ?, prep_time_minutes = ?, delivery_enabled = ?
+      WHERE id = ?
+    `).run(nextName, nextPhone, nextAddress, nextDesc, nextPrep, nextDelivery, shopId);
+
+    const updated = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId);
+    res.json({ shop: updated });
   });
 
   app.get('/api/shops/:shopId/products', (req, res) => {
@@ -1007,6 +1039,21 @@ export function createApp(db: DatabaseSync) {
     res.json(result);
   });
 
+  app.post('/api/voice/auto-plan', aiRateLimit, (req, res) => {
+    const goalText = String(req.body?.goalText || '').trim().slice(0, MAX_TRANSCRIPT_LENGTH);
+    const budgetInr = Number(req.body?.budgetInr);
+    const shopId = String(req.body?.shopId || demoSession.shopId);
+    if (!Number.isFinite(budgetInr) || budgetInr < 50 || budgetInr > 100000) {
+      res.status(400).json({ error: 'budgetInr must be between ₹50 and ₹1,00,000.' });
+      return;
+    }
+    const catalogue = db
+      .prepare('SELECT * FROM products WHERE shop_id = ?')
+      .all(shopId) as unknown as ProductRow[];
+    const plan = buildSmartBudgetAutoPlan(goalText, budgetInr, catalogue);
+    res.json(plan);
+  });
+
   app.post('/api/voice/interpret-stock-update', aiRateLimit, (req, res) => {
     const transcript = String(req.body?.transcript || '').trim();
     const shopId = String(req.body?.shopId || demoSession.shopId);
@@ -1064,6 +1111,64 @@ export function createApp(db: DatabaseSync) {
         fulfillment_type: string;
       }>;
     res.json(interpretShopkeeperOrderCommand(transcript, orders));
+  });
+
+  app.post('/api/voice/interpret-shopkeeper-command', aiRateLimit, (req, res) => {
+    const transcript = String(req.body?.transcript || '').trim();
+    const shopId = String(req.body?.shopId || demoSession.shopId);
+    if (!requireShopkeeperScope(req, res, shopId)) return;
+    if (!transcript) {
+      res.status(400).json({ error: 'transcript is required' });
+      return;
+    }
+    if (transcript.length > MAX_TRANSCRIPT_LENGTH) {
+      res.status(400).json({ error: `transcript must be at most ${MAX_TRANSCRIPT_LENGTH} characters.` });
+      return;
+    }
+
+    const shop = db.prepare('SELECT id, name, phone, address FROM shops WHERE id = ?').get(shopId) as
+      | { id: string; name: string; phone: string; address: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Shop not found' });
+      return;
+    }
+
+    const catalogue = db.prepare('SELECT * FROM products WHERE shop_id = ?').all(shopId) as unknown as ProductRow[];
+    const orderRows = db
+      .prepare('SELECT id, order_number, customer_name, status, fulfillment_type, total_paise FROM orders WHERE shop_id = ? ORDER BY created_at DESC LIMIT 30')
+      .all(shopId) as Array<{
+        id: string;
+        order_number: string;
+        customer_name: string;
+        status: string;
+        fulfillment_type: string;
+        total_paise: number;
+      }>;
+    const hydratedOrders = orderRows.map((o) => ({
+      ...o,
+      items: db
+        .prepare('SELECT product_name_snapshot, quantity, unit_snapshot FROM order_items WHERE order_id = ?')
+        .all(o.id) as Array<{ product_name_snapshot: string; quantity: number; unit_snapshot: string }>,
+    }));
+    const udhaarBalances = db
+      .prepare(`
+        SELECT customer_id, customer_name,
+               SUM(CASE WHEN entry_type = 'CHARGE' THEN amount_paise ELSE -amount_paise END) as balance_paise
+        FROM udhaar_ledger
+        WHERE shop_id = ?
+        GROUP BY customer_id, customer_name
+      `)
+      .all(shopId) as Array<{ customer_id: string; customer_name: string; balance_paise: number }>;
+
+    const proposal = interpretShopkeeperVoiceCommand(transcript, {
+      shop,
+      catalogue,
+      orders: hydratedOrders,
+      udhaarBalances,
+      insights: buildInsights(shopId),
+    });
+    res.json(proposal);
   });
 
   // ==================== MONTHLY RATION & BUDGET ====================

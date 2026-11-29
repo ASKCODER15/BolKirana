@@ -19,6 +19,10 @@ import {
   Wallet,
   ClipboardList,
   RotateCcw,
+  Sparkles,
+  Zap,
+  Globe,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   apiRequest,
@@ -35,6 +39,19 @@ import {
   TremorBarList,
   ConfirmDialog,
 } from './IndianPrimitives';
+import {
+  useHeroEntrance,
+  FloatingBasketBar,
+  BasketDrawer,
+  AddToCartButton,
+  FlyingItemOverlay,
+  type FlyingItemPayload,
+} from './MotionPrimitives';
+import {
+  MarketPromoBanner,
+  ShopSignboardCard,
+  getShopIdentity,
+} from './MarketplaceVisuals';
 import type {
   Shop,
   Product,
@@ -110,6 +127,10 @@ interface CustomerHomeProps {
   spending: SpendingSummary | null;
   onSelectShop: (shopId: string) => void;
   onUpdateCart: (product: Product, delta: number) => void;
+  onRemoveFromCart: (product: Product) => void;
+  onDirectCheckout: (opts: { fulfillment: FulfillmentType; paymentMethod: string }) => Promise<void>;
+  onOpenVoiceOverlay: () => void;
+  voiceOverlayOpen?: boolean;
   onNavigate: (tab: 'home' | 'voice' | 'orders' | 'ration' | 'budget' | 'profile') => void;
 }
 
@@ -124,12 +145,42 @@ export function CustomerHomeView({
   spending,
   onSelectShop,
   onUpdateCart,
+  onRemoveFromCart,
+  onDirectCheckout,
+  onOpenVoiceOverlay,
+  voiceOverlayOpen = false,
   onNavigate,
 }: CustomerHomeProps) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
+  const [basketOpen, setBasketOpen] = useState(false);
+  const [flyingItems, setFlyingItems] = useState<FlyingItemPayload[]>([]);
+  const [cartFeedback, setCartFeedback] = useState('');
+  const shelfRef = useRef<HTMLElement | null>(null);
+  const heroRef = useHeroEntrance();
+  const activeIdentity = getShopIdentity(selectedShop);
+
+  function triggerAddWithFeedback(prod: Product, originRect?: DOMRect) {
+    onUpdateCart(prod, 1);
+    setCartFeedback(`Added ${prod.name} (1 ${prod.unit})`);
+    window.setTimeout(() => setCartFeedback(''), 2200);
+    if (originRect && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const id = Date.now() + Math.random();
+      setFlyingItems((prev) => [
+        ...prev,
+        { id, label: `+1 ${prod.name.split(' ')[0]}`, x: originRect.left + originRect.width / 2, y: originRect.top },
+      ]);
+      window.setTimeout(() => {
+        setFlyingItems((prev) => prev.filter((item) => item.id !== id));
+      }, 580);
+    }
+  }
 
   const categories = ['All', ...Array.from(new Set(products.map((p) => p.category)))];
+  const categoryCounts = new Map<string, number>();
+  for (const p of products) {
+    categoryCounts.set(p.category, (categoryCounts.get(p.category) ?? 0) + 1);
+  }
   const filtered = products.filter((p) => {
     if (category !== 'All' && p.category !== category) return false;
     if (!search.trim()) return true;
@@ -158,26 +209,39 @@ export function CustomerHomeView({
 
   return (
     <>
-      {/* Jharokha-framed Local Store & Voice Hero */}
-      <section className="jharokha-hero">
+      {/* India-First Marketplace Hero with Direct Home Microphone + Lazy 3D Grocery Pack Stage */}
+      <section className="jharokha-hero" ref={heroRef}>
         <JharokhaArchCrown />
         <div className="hero-dukaan-grid">
           <div className="hero-copy">
-            <h1>
+            <div className="hero-shop-strip gsap-hero-stagger">
+              <span
+                className="hero-shop-pill"
+                style={{ background: activeIdentity.bandBg, color: activeIdentity.bandInk }}
+              >
+                {activeIdentity.categoryTag}
+              </span>
+              {selectedShop && (
+                <span className="section-sub hindi">
+                  {selectedShop.name} · ~{selectedShop.prep_time_minutes} min prep
+                </span>
+              )}
+            </div>
+            <h1 className="gsap-hero-stagger">
               Namaste {customer.display_name.split(' ')[0]}, bolkar ration mangwayein
             </h1>
-            <p className="hero-lede">
-              Speak your grocery list in Hindi, Hinglish, or English. Your neighbourhood kirana packs it fresh for quick pickup or home delivery.
+            <p className="hero-lede gsap-hero-stagger">
+              Speak your grocery list in Marathi, Hindi, Hinglish, or English. Your neighbourhood kirana verifies live prices and packs it fresh for pickup or doorstep delivery.
             </p>
-            <div className="hero-actions">
-              <button type="button" className="btn-primary" onClick={() => onNavigate('voice')}>
-                <Mic size={18} aria-hidden="true" />
+            <div className="hero-actions gsap-hero-stagger">
+              <button type="button" className="btn-primary btn-mic-hero" onClick={onOpenVoiceOverlay}>
+                <Mic size={19} aria-hidden="true" />
                 Speak order now
               </button>
               {cart.length > 0 ? (
-                <button type="button" className="btn-secondary" onClick={() => onNavigate('voice')}>
+                <button type="button" className="btn-secondary" onClick={() => setBasketOpen(true)}>
                   <ShoppingBag size={17} aria-hidden="true" />
-                  Basket ({formatPaise(cartTotalPaise)})
+                  Open basket ({formatPaise(cartTotalPaise)})
                 </button>
               ) : (
                 <button type="button" className="btn-secondary" onClick={() => onNavigate('ration')}>
@@ -209,37 +273,87 @@ export function CustomerHomeView({
         </div>
       </section>
 
-      {/* Household Quick Actions & Live Summary */}
-      <section className="quick-actions-grid" aria-label="Quick household shortcuts">
-        <button type="button" className="quick-tile" onClick={() => onNavigate('voice')}>
-          <Mic size={20} color="var(--color-customer)" aria-hidden="true" />
-          <span className="quick-tile-title">Bolkar Order</span>
-          <span className="quick-tile-meta">Hindi, Hinglish &amp; English</span>
-        </button>
-
-        <button type="button" className="quick-tile" onClick={() => onNavigate('ration')}>
-          <CalendarDays size={20} color="var(--color-shop)" aria-hidden="true" />
-          <span className="quick-tile-title">Monthly Ration</span>
-          <span className="quick-tile-meta tabular">
-            {ration ? `${ration.plan.next_run_label} (${formatPaise(ration.estimatedTotalPaise)})` : 'View staples'}
+      {/* Compact Household Pulse Strip */}
+      <nav className="household-pulse-bar" aria-label="Household shortcuts">
+        <button type="button" className="pulse-item" onClick={() => onNavigate('ration')}>
+          <CalendarDays size={17} color="var(--color-shop)" aria-hidden="true" />
+          <span>
+            <strong>Monthly ration</strong>{' '}
+            <span className="section-sub tabular">
+              {ration ? `${ration.plan.next_run_label} (${formatPaise(ration.estimatedTotalPaise)})` : 'Preview'}
+            </span>
           </span>
         </button>
 
-        <button type="button" className="quick-tile" onClick={() => onNavigate('budget')}>
-          <Wallet size={20} color="var(--color-customer)" aria-hidden="true" />
-          <span className="quick-tile-title">Grocery Budget</span>
-          <span className="quick-tile-meta tabular">
-            {spending ? `${formatPaise(Math.max(0, spending.remainingPaise))} left this month` : 'Check spending'}
+        <button type="button" className="pulse-item" onClick={() => onNavigate('budget')}>
+          <Wallet size={17} color="var(--color-customer)" aria-hidden="true" />
+          <span>
+            <strong>Budget</strong>{' '}
+            <span className="section-sub tabular">
+              {spending ? `${formatPaise(Math.max(0, spending.remainingPaise))} remaining` : 'Summary'}
+            </span>
           </span>
         </button>
 
-        <button type="button" className="quick-tile" onClick={() => onNavigate('orders')}>
-          <ClipboardList size={20} color="var(--color-shop)" aria-hidden="true" />
-          <span className="quick-tile-title">Track Orders</span>
-          <span className="quick-tile-meta">
-            {activeOrdersCount > 0 ? `${activeOrdersCount} active right now` : `${orders.length} past orders`}
+        <button type="button" className="pulse-item" onClick={() => onNavigate('orders')}>
+          <ClipboardList size={17} color="var(--color-shop)" aria-hidden="true" />
+          <span>
+            <strong>Orders</strong>{' '}
+            <span className="section-sub">
+              {activeOrdersCount > 0 ? `${activeOrdersCount} active` : `${orders.length} total`}
+            </span>
           </span>
         </button>
+      </nav>
+
+      {/* Editorial Indian Grocery Promotional Banner Strip */}
+      <MarketPromoBanner
+        products={products}
+        shopName={selectedShop?.name ?? 'your neighbourhood kirana'}
+        onSelectCategory={(cat) => {
+          setCategory(cat);
+          shelfRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+        onOpenVoice={onOpenVoiceOverlay}
+      />
+
+      {/* Visual Aisle Discovery (Mobbin grocery pattern) */}
+      <section className="section-block">
+        <div className="section-header">
+          <h2>Browse by aisle</h2>
+          <span className="section-sub">{products.length} staples in {selectedShop?.name}</span>
+        </div>
+        <div className="aisle-strip">
+          <button
+            type="button"
+            className="aisle-tile"
+            style={{ backgroundColor: 'var(--color-well)' }}
+            aria-pressed={category === 'All'}
+            onClick={() => setCategory('All')}
+          >
+            <Store size={17} aria-hidden="true" />
+            <span className="aisle-name">All staples</span>
+            <span className="aisle-count tabular">{products.length} items</span>
+          </button>
+          {categories.filter((c) => c !== 'All').map((cat) => {
+            const { bg, icon: CatIcon } = getCategoryVisual(cat);
+            const cnt = categoryCounts.get(cat) ?? 0;
+            return (
+              <button
+                key={cat}
+                type="button"
+                className="aisle-tile"
+                style={{ backgroundColor: bg }}
+                aria-pressed={category === cat}
+                onClick={() => setCategory(cat)}
+              >
+                <CatIcon size={17} aria-hidden="true" />
+                <span className="aisle-name">{cat}</span>
+                <span className="aisle-count tabular">{cnt} {cnt === 1 ? 'item' : 'items'}</span>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* Recently Ordered Staples (1-tap reorder from real DB history) */}
@@ -272,40 +386,28 @@ export function CustomerHomeView({
         </section>
       )}
 
-      {/* Nearby Kirana Store Discovery */}
+      {/* Nearby Kirana Store Discovery — Distinct Indian Retail Signboards */}
       <section className="section-block">
         <div className="section-header">
-          <h2>Nearby kirana stores</h2>
-          <span className="section-sub">Choose your neighbourhood dukaan</span>
+          <div>
+            <h2>Neighbourhood dukaans</h2>
+            <p className="section-sub">Select a local store — each signboard connects to live stock &amp; prices</p>
+          </div>
         </div>
         <div className="store-strip">
-          {shops.map((shop) => {
-            const active = selectedShop?.id === shop.id;
-            return (
-              <button
-                key={shop.id}
-                type="button"
-                className="store-option"
-                aria-pressed={active}
-                onClick={() => onSelectShop(shop.id)}
-              >
-                <div className="order-head">
-                  <span className="store-name">{shop.name}</span>
-                  <span className="section-sub">{shop.distance_text}</span>
-                </div>
-                <p className="section-sub">{shop.address}</p>
-                <div className="store-meta">
-                  <span>Prep ~{shop.prep_time_minutes} min</span>
-                  <span>{shop.delivery_enabled ? 'Pickup & Delivery' : 'Self Pickup only'}</span>
-                </div>
-              </button>
-            );
-          })}
+          {shops.map((shop) => (
+            <ShopSignboardCard
+              key={shop.id}
+              shop={shop}
+              active={selectedShop?.id === shop.id}
+              onSelect={() => onSelectShop(shop.id)}
+            />
+          ))}
         </div>
       </section>
 
       {/* Kirana Shelf — Indian Packaging Cards */}
-      <section className="section-block">
+      <section className="section-block" ref={shelfRef}>
         <div className="section-header">
           <h2>{selectedShop ? `${selectedShop.name} shelf` : 'Store catalogue'}</h2>
           <span className="section-sub">{filtered.length} staples available</span>
@@ -380,34 +482,34 @@ export function CustomerHomeView({
                     </div>
 
                     {qty === 0 ? (
-                      <button
-                        type="button"
-                        className="btn-secondary btn-compact"
+                      <AddToCartButton
                         disabled={unavailable}
-                        onClick={() => onUpdateCart(prod, 1)}
-                      >
-                        <Plus size={14} aria-hidden="true" />
-                        Add
-                      </button>
+                        productName={prod.name}
+                        onAdd={(rect) => triggerAddWithFeedback(prod, rect)}
+                      />
                     ) : (
                       <div className="qty-stepper" aria-label={`Quantity for ${prod.name}`}>
                         <button
                           type="button"
                           className="qty-btn"
                           aria-label={`Decrease ${prod.name}`}
-                          onClick={() => onUpdateCart(prod, -1)}
+                          onClick={() => {
+                            onUpdateCart(prod, -1);
+                            setCartFeedback(`Updated ${prod.name}`);
+                            window.setTimeout(() => setCartFeedback(''), 1600);
+                          }}
                         >
                           <Minus size={14} aria-hidden="true" />
                         </button>
-                        <span className="tabular" style={{ minWidth: '24px', textAlign: 'center', fontWeight: 700 }}>
-                          {qty}
+                        <span className="tabular" style={{ minWidth: '42px', textAlign: 'center', fontWeight: 700, fontSize: '0.82rem' }}>
+                          {qty} {prod.unit}
                         </span>
                         <button
                           type="button"
                           className="qty-btn"
                           aria-label={`Increase ${prod.name}`}
                           disabled={qty >= prod.available_quantity}
-                          onClick={() => onUpdateCart(prod, 1)}
+                          onClick={() => triggerAddWithFeedback(prod)}
                         >
                           <Plus size={14} aria-hidden="true" />
                         </button>
@@ -421,21 +523,27 @@ export function CustomerHomeView({
         </div>
       </section>
 
-      {cart.length > 0 && (
-        <div className="floating-cart-bar">
-          <div>
-            <strong>
-              {cartCount} item{cartCount === 1 ? '' : 's'} ready for {selectedShop?.name}
-            </strong>
-            <div className="tabular" style={{ fontSize: '0.9rem', opacity: 0.9 }}>
-              Estimated bill {formatPaise(cartTotalPaise)}
-            </div>
-          </div>
-          <button type="button" className="btn-primary" onClick={() => onNavigate('voice')}>
-            Review &amp; place order
-          </button>
-        </div>
-      )}
+      <FlyingItemOverlay items={flyingItems} />
+
+      <FloatingBasketBar
+        shopName={selectedShop?.name ?? 'Kirana store'}
+        cartCount={basketOpen || voiceOverlayOpen ? 0 : cartCount}
+        cartTotalPaise={cartTotalPaise}
+        feedbackNote={cartFeedback}
+        onOpenDrawer={() => setBasketOpen(true)}
+        onGoCheckout={() => setBasketOpen(true)}
+      />
+
+      <BasketDrawer
+        open={basketOpen}
+        shop={selectedShop}
+        cart={cart}
+        onUpdateCart={onUpdateCart}
+        onRemoveItem={onRemoveFromCart}
+        onClose={() => setBasketOpen(false)}
+        onCheckoutDirectly={onDirectCheckout}
+        onProceedToVoice={() => onNavigate('voice')}
+      />
     </>
   );
 }
@@ -471,8 +579,12 @@ export function CustomerVoiceOrderView({
   const [isListening, setIsListening] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [assistantReply, setAssistantReply] = useState(
-    'नमस्कार! मराठी, हिंदी, Hinglish किंवा English मध्ये बोला — जसे "दादा, २ किलो तांदूळ, १ किलो साखर आणि २ पॅकेट दूध ठेवा".'
+  const [assistantReply, setAssistantReply] = useState(() =>
+    customer.preferred_language === 'MARATHI'
+      ? 'नमस्कार! बोलून किंवा टाइप करून सामान सांगा — जसे "२ किलो तांदूळ, १ किलो साखर".'
+      : customer.preferred_language === 'HINDI'
+        ? 'नमस्ते! बोलकर या टाइप करके सामान बताएं — जैसे "2 किलो चावल, 1 किलो चीनी".'
+        : 'Speak or type your grocery list in Marathi, Hindi, Hinglish, or English — e.g. "2 kg rice, 1 packet milk".'
   );
   const [clarification, setClarification] = useState('');
   const [providerNotice, setProviderNotice] = useState('');
@@ -645,6 +757,14 @@ export function CustomerVoiceOrderView({
         </div>
       </div>
 
+      {/* Structured 4-stage flow bar: Speak -> Understand -> Review -> Confirm */}
+      <div className="voice-flow-steps" aria-label="Voice order stages">
+        <div className="voice-step-pill" data-active={isListening || (!transcript && cart.length === 0)}>1. Speak list</div>
+        <div className="voice-step-pill" data-active={Boolean(transcript) && isParsing}>2. Match shelf</div>
+        <div className="voice-step-pill" data-active={cart.length > 0 && !isSubmitting}>3. Review basket</div>
+        <div className="voice-step-pill" data-active={isSubmitting}>4. Confirm</div>
+      </div>
+
       <div className="two-col-split">
         {/* Left: Jaali-patterned Voice Counter */}
         <section className="voice-counter jaali-surface">
@@ -679,7 +799,7 @@ export function CustomerVoiceOrderView({
               type="text"
               className="field-input"
               style={{ flex: '1 1 220px' }}
-              placeholder="Live transcript or type: 2 kilo chawal, 1 packet doodh..."
+              placeholder="Type or speak: 2 kg rice, 1 packet milk..."
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
               onKeyDown={(e) => {
@@ -696,10 +816,10 @@ export function CustomerVoiceOrderView({
             </button>
           </div>
 
-          <div className="assistant-reply hindi" role="status">
-            {assistantReply}
+          <div className="status-summary-box hindi" role="status">
+            <strong>Parser status:</strong> {assistantReply}
             {providerNotice && (
-              <div className="section-sub" style={{ marginTop: '4px' }}>
+              <div className="section-sub" style={{ marginTop: '4px', fontSize: '0.78rem' }}>
                 {providerNotice}
               </div>
             )}
@@ -1343,15 +1463,44 @@ export function CustomerBudgetView({
   );
 }
 
-/* ==================== CUSTOMER PROFILE ==================== */
+/* ==================== CUSTOMER PROFILE & SMART AUTO-ORDER STUDIO ==================== */
+const PROFILE_LANGUAGES = [
+  { id: 'MARATHI', label: 'मराठी (Marathi)', bcp47: 'mr-IN' },
+  { id: 'HINDI', label: 'हिन्दी (Hindi)', bcp47: 'hi-IN' },
+  { id: 'HINGLISH', label: 'Hinglish', bcp47: 'hi-IN' },
+  { id: 'TAMIL', label: 'தமிழ் (Tamil)', bcp47: 'ta-IN' },
+  { id: 'TELUGU', label: 'తెలుగు (Telugu)', bcp47: 'te-IN' },
+  { id: 'KANNADA', label: 'ಕನ್ನಡ (Kannada)', bcp47: 'kn-IN' },
+  { id: 'MALAYALAM', label: 'മലയാളം (Malayalam)', bcp47: 'ml-IN' },
+  { id: 'ENGLISH', label: 'English (India)', bcp47: 'en-IN' },
+] as const;
+
+const AUTO_GOAL_PRESETS = [
+  { label: 'Dal Chawal & Chai (₹400)', budget: 400, goal: 'I want to make Dal Chawal and Chai' },
+  { label: 'Weekly Family Ration (₹1000)', budget: 1000, goal: 'Weekly family staples atta rice dal milk sugar oil' },
+  { label: 'Evening Maggi & Chai (₹300)', budget: 300, goal: 'Evening maggi snacks and chai with milk biscuits' },
+];
+
 export function CustomerProfileView({
   customer,
   shops,
+  selectedShop,
+  orders,
+  spending,
+  udhaar,
   onSaved,
+  onOrderPlaced,
+  onOpenOrders,
 }: {
   customer: CustomerProfile;
   shops: Shop[];
+  selectedShop: Shop | null;
+  orders: Order[];
+  spending: SpendingSummary | null;
+  udhaar: CustomerUdhaarData | null;
   onSaved: () => Promise<void>;
+  onOrderPlaced: (ord: Order) => void;
+  onOpenOrders: () => void;
 }) {
   const [name, setName] = useState(customer.display_name);
   const [phone, setPhone] = useState(customer.phone);
@@ -1360,6 +1509,131 @@ export function CustomerProfileView({
   const [shopId, setShopId] = useState(customer.preferred_shop_id);
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState('');
+
+  // Smart Auto-Order & Live Tracker Studio state
+  const [budgetInr, setBudgetInr] = useState('500');
+  const [goalText, setGoalText] = useState('I want to make Dal Chawal and Chai');
+  const [autoPlaceOnVoice, setAutoPlaceOnVoice] = useState(true);
+  const [listening, setListening] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [ordering, setOrdering] = useState(false);
+  const [autoErr, setAutoErr] = useState('');
+  const [autoPlan, setAutoPlan] = useState<{
+    goalSummary: string;
+    budgetPaise: number;
+    totalPaise: number;
+    remainingBudgetPaise: number;
+    rationale: string;
+    items: Array<{
+      productId: string;
+      productName: string;
+      localName: string;
+      unit: string;
+      unitPricePaise: number;
+      quantity: number;
+      lineTotalPaise: number;
+    }>;
+  } | null>(null);
+  const [trackedOrder, setTrackedOrder] = useState<Order | null>(orders[0] ?? null);
+  const stopRef = useRef<(() => void) | null>(null);
+
+  const activeShop = shops.find((s) => s.id === shopId) ?? selectedShop ?? shops[0] ?? null;
+  const activeLangObj = PROFILE_LANGUAGES.find((l) => l.id === language) ?? PROFILE_LANGUAGES[0];
+  const initials = name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((s) => s[0].toUpperCase())
+    .join('') || 'BK';
+
+  const budgetPct = spending && spending.budgetLimitPaise > 0
+    ? Math.min(100, Math.round((spending.orderSpendingPaise / spending.budgetLimitPaise) * 100))
+    : 0;
+
+  async function placePlanOrder(planToOrder: NonNullable<typeof autoPlan>) {
+    if (!activeShop || planToOrder.items.length === 0) return;
+    setOrdering(true);
+    setAutoErr('');
+    try {
+      const res = await apiRequest<{ order: Order }>('/api/orders', {
+        method: 'POST',
+        role: 'CUSTOMER',
+        body: JSON.stringify({
+          shopId: activeShop.id,
+          items: planToOrder.items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
+          fulfillmentType: activeShop.delivery_enabled ? 'DELIVERY' : 'PICKUP',
+          paymentMethod: 'Pay at Pickup (Demo)',
+          customerNote: `Auto-Order: ${planToOrder.goalSummary}`,
+          source: 'VOICE',
+          deliveryAddress: address,
+          idempotencyKey: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        }),
+      });
+      setTrackedOrder(res.order);
+      onOrderPlaced(res.order);
+      speakText(
+        `Order ${res.order.order_number} placed automatically at ${res.order.shop_name} for ${formatPaise(res.order.total_paise)}. Tracking live now.`,
+        activeLangObj.bcp47
+      );
+    } catch (e) {
+      setAutoErr(e instanceof Error ? e.message : 'Auto-order failed');
+    } finally {
+      setOrdering(false);
+    }
+  }
+
+  async function runAutoPlan(overrideGoal?: string, overrideBudget?: number, shouldAutoPlace = false) {
+    if (!activeShop) return;
+    setPlanning(true);
+    setAutoErr('');
+    try {
+      const finalGoal = (overrideGoal ?? goalText).trim() || 'Weekly household staples';
+      const finalBudget = overrideBudget ?? (Number(budgetInr) || 500);
+      const res = await apiRequest<NonNullable<typeof autoPlan>>('/api/voice/auto-plan', {
+        method: 'POST',
+        role: 'CUSTOMER',
+        body: JSON.stringify({
+          shopId: activeShop.id,
+          budgetInr: finalBudget,
+          goalText: finalGoal,
+        }),
+      });
+      setAutoPlan(res);
+      if (shouldAutoPlace && res.items.length > 0) {
+        await placePlanOrder(res);
+      }
+    } catch (e) {
+      setAutoErr(e instanceof Error ? e.message : 'Could not build smart plan');
+    } finally {
+      setPlanning(false);
+    }
+  }
+
+  function handleSpeakAutoOrder() {
+    if (listening) {
+      stopRef.current?.();
+      setListening(false);
+      return;
+    }
+    setAutoErr('');
+    setListening(true);
+    stopRef.current = startBrowserSpeech(
+      activeLangObj.bcp47,
+      (text, isFinal) => {
+        setGoalText(text);
+        if (isFinal && text) {
+          setListening(false);
+          // Extract budget if user spoke a number like "under 500" or "600 rupees"
+          const bMatch = text.match(/(?:under|budget|rupees|rs|₹)\s*(\d{2,5})|(\d{2,5})\s*(?:rupees|rs|rupaye|₹)/i);
+          const parsedBudget = bMatch ? Number(bMatch[1] || bMatch[2]) : Number(budgetInr) || 500;
+          if (bMatch) setBudgetInr(String(parsedBudget));
+          void runAutoPlan(text, parsedBudget, autoPlaceOnVoice);
+        }
+      },
+      () => setListening(false),
+      (msg) => setAutoErr(msg)
+    );
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -1378,62 +1652,286 @@ export function CustomerProfileView({
         }),
       });
       await onSaved();
-      setSavedBanner('Household profile saved.');
+      setSavedBanner('Household profile & language preference saved.');
     } finally {
       setSaving(false);
     }
   }
 
+  const activeStep = trackedOrder ? progressIndex(trackedOrder.status) : -1;
+
   return (
-    <form className="paper-panel section-block" onSubmit={handleSave}>
-      <div className="section-header">
-        <div>
-          <h2>Household Profile</h2>
-          <p className="section-sub">Used for voice language preference and doorstep deliveries</p>
+    <div className="section-block">
+      {/* Rich Member Card Banner */}
+      <section className="profile-hero-card">
+        <div className="profile-hero-top">
+          <div className="profile-avatar-ring" aria-hidden="true">{initials}</div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '4px' }}>
+              <span className="signboard-demo-pill">
+                <Globe size={12} aria-hidden="true" style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                {activeLangObj.label}
+              </span>
+              <span className="signboard-demo-pill">BolKirana Household Member</span>
+            </div>
+            <h1 style={{ color: '#FFFFFF', fontSize: 'clamp(1.35rem, 2.4vw, 1.8rem)' }}>{name}</h1>
+            <p className="shutter-sub">
+              {address} · Home Dukaan: <strong>{activeShop?.name ?? 'Sharma Kirana'}</strong>
+            </p>
+          </div>
         </div>
-        <MapPin size={20} aria-hidden="true" color="var(--color-customer)" />
-      </div>
 
-      {savedBanner && <div className="notice-banner notice-success">{savedBanner}</div>}
+        <div className="profile-stat-strip">
+          <div className="profile-stat-pill">
+            <span>Orders placed</span>
+            <strong className="tabular">{orders.length}</strong>
+          </div>
+          <div className="profile-stat-pill">
+            <span>Budget remaining</span>
+            <strong className="tabular">
+              {spending ? formatPaise(Math.max(0, spending.remainingPaise)) : '—'}
+            </strong>
+          </div>
+          <div className="profile-stat-pill">
+            <span>Udhaar balance</span>
+            <strong className="tabular">
+              {udhaar ? formatPaise(udhaar.totalBalancePaise) : '₹0'}
+            </strong>
+          </div>
+          <div className="profile-stat-pill">
+            <span>Monthly usage</span>
+            <strong className="tabular">{budgetPct}%</strong>
+          </div>
+        </div>
+      </section>
 
-      <div className="form-grid">
-        <div>
-          <label className="field-label" htmlFor="prof-name">Household / customer name</label>
-          <input id="prof-name" className="field-input" value={name} onChange={(e) => setName(e.target.value)} required />
+      {/* Auto-Made Smart Budget, Meal & Voice Order Studio */}
+      <section className="auto-order-studio">
+        <div className="order-head">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Zap size={19} color="var(--color-customer)" aria-hidden="true" />
+              <h2 style={{ fontSize: '1.2rem' }}>Auto-Made Smart Order &amp; Live Tracker</h2>
+            </div>
+            <p className="section-sub">
+              Set your budget, say what you want to make or stock, and BolKirana builds your basket from live shelf prices, places it, and tracks where your order is.
+            </p>
+          </div>
+          <label className="auto-toggle-pill">
+            <input
+              type="checkbox"
+              checked={autoPlaceOnVoice}
+              onChange={(e) => setAutoPlaceOnVoice(e.target.checked)}
+            />
+            <span>Hands-free auto-order on voice</span>
+          </label>
         </div>
-        <div>
-          <label className="field-label" htmlFor="prof-phone">Phone (demo contact)</label>
-          <input id="prof-phone" className="field-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+
+        <div className="chip-row">
+          {AUTO_GOAL_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              className="chip-btn"
+              onClick={() => {
+                setBudgetInr(String(preset.budget));
+                setGoalText(preset.goal);
+                void runAutoPlan(preset.goal, preset.budget, false);
+              }}
+            >
+              <Sparkles size={13} aria-hidden="true" style={{ marginRight: '5px', verticalAlign: 'middle' }} />
+              {preset.label}
+            </button>
+          ))}
         </div>
-        <div>
-          <label className="field-label" htmlFor="prof-lang">Preferred voice language</label>
-          <select id="prof-lang" className="field-select" value={language} onChange={(e) => setLanguage(e.target.value)}>
-            <option value="MARATHI">Marathi (मराठी)</option>
-            <option value="HINGLISH">Hinglish</option>
-            <option value="HINDI">Hindi (हिन्दी)</option>
-            <option value="ENGLISH">English (India)</option>
-          </select>
+
+        <div className="auto-form-row">
+          <div style={{ minWidth: '140px', maxWidth: '170px' }}>
+            <label className="field-label" htmlFor="auto-budget">My Budget (₹)</label>
+            <input
+              id="auto-budget"
+              type="number"
+              min={50}
+              max={100000}
+              step={50}
+              className="field-input tabular"
+              value={budgetInr}
+              onChange={(e) => setBudgetInr(e.target.value)}
+            />
+          </div>
+          <div style={{ flex: '1 1 260px' }}>
+            <label className="field-label" htmlFor="auto-goal">What do you want to make or buy?</label>
+            <input
+              id="auto-goal"
+              type="text"
+              className="field-input"
+              placeholder='e.g. "I want to make Dal Chawal & Chai" or "Weekly ration under 1000"'
+              value={goalText}
+              onChange={(e) => setGoalText(e.target.value)}
+            />
+          </div>
         </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+          <button type="button" className="btn-primary" onClick={handleSpeakAutoOrder}>
+            {listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+            {listening ? 'Listening… Tap to stop' : 'Speak & Auto-Order'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={planning}
+            onClick={() => void runAutoPlan()}
+          >
+            <Sparkles size={15} aria-hidden="true" />
+            {planning ? 'Building plan…' : 'Auto-Build Basket'}
+          </button>
+        </div>
+
+        {autoErr && <div className="notice-banner notice-error">{autoErr}</div>}
+
+        {autoPlan && (
+          <div className="auto-plan-result">
+            <div className="order-head">
+              <div>
+                <strong>Smart Budget Basket ({autoPlan.items.length} items)</strong>
+                <p className="section-sub">{autoPlan.rationale}</p>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <strong className="tabular" style={{ fontSize: '1.25rem', fontFamily: 'var(--font-display)' }}>
+                  {formatPaise(autoPlan.totalPaise)}
+                </strong>
+                <div className="section-sub tabular">
+                  Saved {formatPaise(autoPlan.remainingBudgetPaise)} of {formatPaise(autoPlan.budgetPaise)}
+                </div>
+              </div>
+            </div>
+
+            <ul className="order-items-list">
+              {autoPlan.items.map((it) => (
+                <li key={it.productId}>
+                  <span>
+                    <strong>{it.productName}</strong>{' '}
+                    <span className="section-sub hindi">({it.localName})</span> — {it.quantity} {it.unit}
+                  </span>
+                  <strong className="tabular">{formatPaise(it.lineTotalPaise)}</strong>
+                </li>
+              ))}
+            </ul>
+
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={ordering || autoPlan.items.length === 0}
+                onClick={() => void placePlanOrder(autoPlan)}
+              >
+                <Zap size={15} aria-hidden="true" />
+                {ordering ? 'Ordering & starting live track…' : `Auto-Order & Track Live (${formatPaise(autoPlan.totalPaise)})`}
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => setAutoPlan(null)}>
+                Clear plan
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Live Product & Order Location Tracker Card right inside Profile */}
+        {trackedOrder && (
+          <div className="live-tracker-card">
+            <div className="order-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <CheckCircle2 size={18} color="var(--color-shop)" aria-hidden="true" />
+                <div>
+                  <strong>Live Order Tracker — {trackedOrder.order_number}</strong>
+                  <div className="section-sub">
+                    At <strong>{trackedOrder.shop_name}</strong> · {trackedOrder.fulfillment_type === 'DELIVERY' ? 'Home Delivery' : 'Self Pickup'} · Prep ~{trackedOrder.estimated_prep_minutes} min
+                  </div>
+                </div>
+              </div>
+              <span className={statusClass(trackedOrder.status)}>{statusLabel(trackedOrder.status)}</span>
+            </div>
+
+            <div className="tracker-steps" aria-label="Order progress">
+              {['Placed', 'Accepted', 'Packing', 'Ready / Out', 'Delivered'].map((lbl, idx) => (
+                <div key={lbl} className={`tracker-step ${activeStep >= idx ? 'done' : ''}`}>
+                  <span className="tracker-dot" />
+                  <span>{lbl}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="order-head" style={{ paddingTop: '4px' }}>
+              <span className="section-sub">
+                Items: {trackedOrder.items.map((i) => `${i.quantity} ${i.unit_snapshot} ${i.product_name_snapshot}`).join(', ')}
+              </span>
+              <button type="button" className="btn-secondary btn-compact" onClick={onOpenOrders}>
+                View full receipt
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Household Preferences & 7-Language Form */}
+      <form className="paper-panel section-block" onSubmit={handleSave}>
+        <div className="section-header">
+          <div>
+            <h2>Household Preferences &amp; Languages</h2>
+            <p className="section-sub">Choose your preferred Indian language and default neighbourhood kirana</p>
+          </div>
+          <MapPin size={20} aria-hidden="true" color="var(--color-customer)" />
+        </div>
+
+        {savedBanner && <div className="notice-banner notice-success">{savedBanner}</div>}
+
         <div>
-          <label className="field-label" htmlFor="prof-shop">Preferred kirana store</label>
-          <select id="prof-shop" className="field-select" value={shopId} onChange={(e) => setShopId(e.target.value)}>
-            {shops.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
+          <span className="field-label">Preferred Indian voice language (7 languages supported)</span>
+          <div className="chip-row" style={{ marginTop: '6px' }}>
+            {PROFILE_LANGUAGES.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                className="chip-btn"
+                aria-pressed={language === l.id}
+                onClick={() => setLanguage(l.id)}
+              >
+                {l.label}
+              </button>
             ))}
-          </select>
+          </div>
         </div>
-      </div>
 
-      <div>
-        <label className="field-label" htmlFor="prof-addr">Delivery address</label>
-        <input id="prof-addr" className="field-input" value={address} onChange={(e) => setAddress(e.target.value)} />
-      </div>
+        <div className="form-grid">
+          <div>
+            <label className="field-label" htmlFor="prof-name">Household / customer name</label>
+            <input id="prof-name" className="field-input" value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="prof-phone">Phone (demo contact)</label>
+            <input id="prof-phone" className="field-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="prof-shop">Preferred kirana store</label>
+            <select id="prof-shop" className="field-select" value={shopId} onChange={(e) => setShopId(e.target.value)}>
+              {shops.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
 
-      <div>
-        <button type="submit" className="btn-primary" disabled={saving}>
-          {saving ? 'Saving...' : 'Save household profile'}
-        </button>
-      </div>
-    </form>
+        <div>
+          <label className="field-label" htmlFor="prof-addr">Delivery address</label>
+          <input id="prof-addr" className="field-input" value={address} onChange={(e) => setAddress(e.target.value)} />
+        </div>
+
+        <div>
+          <button type="submit" className="btn-primary" disabled={saving}>
+            {saving ? 'Saving...' : 'Save household profile'}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

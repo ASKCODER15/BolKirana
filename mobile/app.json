@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "BolKirana",
+    "slug": "bolkirana-mobile",
+    "scheme": "bolkirana",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.bolkirana.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#0F5438"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.bolkirana.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "BolKirana uses your microphone to understand spoken grocery orders in Marathi, Hindi, Hinglish, and English.",
+        "NSSpeechRecognitionUsageDescription": "BolKirana converts spoken grocery lists into store basket items."
+      }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow BolKirana to use the microphone for voice grocery ordering.",
+          "speechRecognitionPermission": "Allow BolKirana to recognize Marathi, Hindi, and English grocery speech."
+        }
+      ]
+    ]
+  }
+}

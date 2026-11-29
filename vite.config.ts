@@ -16,5 +16,15 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-motion': ['motion', 'gsap'],
+          'vendor-table': ['@tanstack/react-table', 'lucide-react'],
+          'vendor-three': ['three', '@react-three/fiber'],
+        },
+      },
+    },
   },
 });

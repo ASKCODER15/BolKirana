@@ -1,33 +1,35 @@
-/* Hallmark · v2.0.0 · theme: contemporary-indian-everyday-commerce · job: voice-kirana · nav: edge-aligned-dukaan-switcher · hero: jharokha-voice-counter · signature: jharokha store doorway + jaali voice studio + serrated kirana parchi + tremor dukaan analytics */
-/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · cut decorative borders from routine cards, reserving Jharokha arch strictly for the featured store doorway and Jaali lattice strictly for the voice counter */
+/* BolKirana Design System — Sunlit Neighbourhood Bazaar (see DESIGN.md) */
+/* Skills consulted: frontend-design, impeccable, premium-web-animations, frontend-design-brain, redesign-skill */
 
 :root {
-  /* Core Palette — Contemporary Indian Everyday Commerce */
-  --color-paper: #FAF8F2;
+  /* Creative Direction 2.0 — Bazaar Parchi & Dukaan Craft (Kora Cotton + Sindoori Saffron + Dukaan Emerald) */
+  --color-canvas: #FAF7F0;
+  --color-paper: #FAF7F0;
   --color-surface: #FFFFFF;
-  --color-well: #F2EEE3;
-  --color-well-raised: #E9E2D2;
-  --color-ink: #242820;
-  --color-ink-muted: #5F5E56;
-  --color-ink-subtle: #77766D;
-  --color-border: #E8E1D5;
-  --color-border-strong: #D3C9B6;
+  --color-well: #F2ECE1;
+  --color-well-raised: #E7DEC9;
+  --color-ink: #1C1915;
+  --color-ink-muted: #564E45;
+  --color-ink-subtle: #70665A;
+  --color-border: #E4DACB;
+  --color-border-strong: #CCBDA8;
 
-  /* Customer Mode — Haldi & Soft Turmeric */
-  --color-customer: #C86416;
-  --color-customer-hover: #AD5410;
-  --color-customer-ink: #FAF8F2;
-  --color-haldi: #F5DFB0;
-  --color-haldi-soft: #FCF4E2;
-  --color-haldi-ink: #3E2405;
+  /* Customer Accent — Sindoori Marigold Terracotta (>= 4.6:1 with white ink) */
+  --color-customer: #C84312;
+  --color-customer-hover: #A9360D;
+  --color-customer-ink: #FFFFFF;
+  --color-haldi: #F6D899;
+  --color-haldi-soft: #FEF5E3;
+  --color-haldi-ink: #4A2506;
+  --color-brass: #D98A1A;
 
-  /* Shopkeeper Mode — Deep Kirana Green & Leaf Green */
-  --color-shop: #176B4D;
-  --color-shop-hover: #12563E;
-  --color-shop-leaf: #39845F;
-  --color-shop-ink: #FAF8F2;
-  --color-shop-soft: #E3F2EB;
-  --color-shop-soft-ink: #0C3D2B;
+  /* Shopkeeper Accent — Dukaan Shutter Emerald (>= 8.2:1 with white ink) */
+  --color-shop: #0F5438;
+  --color-shop-hover: #0B412B;
+  --color-shop-leaf: #297754;
+  --color-shop-ink: #FFFFFF;
+  --color-shop-soft: #E3F3EB;
+  --color-shop-soft-ink: #083321;
 
   /* Active Role Accent */
   --color-accent: var(--color-customer);
@@ -35,44 +37,44 @@
   --color-accent-ink: var(--color-customer-ink);
   --color-accent-soft: var(--color-haldi-soft);
   --color-accent-soft-ink: var(--color-haldi-ink);
-  --color-focus: #176B4D;
+  --color-focus: #125B3F;
 
   /* Semantic Status */
-  --color-success: #1E7550;
-  --color-success-soft: #E3F3EB;
-  --color-success-ink: #0A3B26;
-  --color-warning: #A86B10;
-  --color-warning-soft: #FBF0D9;
-  --color-warning-ink: #4A3104;
-  --color-danger: #B44339;
-  --color-danger-soft: #FAE6E4;
-  --color-danger-ink: #4E1611;
+  --color-success: #186A48;
+  --color-success-soft: #E2F4EB;
+  --color-success-ink: #0A3824;
+  --color-warning: #9C5D08;
+  --color-warning-soft: #FEF3DC;
+  --color-warning-ink: #4E2F04;
+  --color-danger: #B8382E;
+  --color-danger-soft: #FDEAE8;
+  --color-danger-ink: #52130E;
 
-  /* Spice-Market Category Tints (subtle packaging bands) */
-  --cat-grains: #F5ECD7;
-  --cat-pulses: #F8E6CF;
-  --cat-dairy: #EBF3F5;
-  --cat-spices: #F9E9C8;
-  --cat-oil: #F3EED4;
-  --cat-beverages: #E5F0E9;
-  --cat-snacks: #F6E7DC;
-  --cat-household: #ECEEE9;
+  /* Fresh Indian Market Category Tints */
+  --cat-grains: #F4EFE2;
+  --cat-pulses: #F8ECE0;
+  --cat-dairy: #E8F2F6;
+  --cat-spices: #FBF0D6;
+  --cat-oil: #F1F1DD;
+  --cat-beverages: #E4F1EA;
+  --cat-snacks: #F6EAE4;
+  --cat-household: #EBEEF0;
 
-  /* Typography */
-  --font-display: 'Bricolage Grotesque', 'Noto Sans Devanagari', sans-serif;
-  --font-body: 'Manrope', 'Noto Sans Devanagari', sans-serif;
-  --font-hindi: 'Noto Sans Devanagari', 'Manrope', sans-serif;
+  /* Typography — Figtree (Latin) + Bricolage Display + Script-Aware Noto Indic Stack */
+  --font-display: 'Bricolage Grotesque', 'Figtree', 'Noto Sans Devanagari', sans-serif;
+  --font-body: 'Figtree', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Telugu', 'Noto Sans Kannada', 'Noto Sans Malayalam', sans-serif;
+  --font-hindi: 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Telugu', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Figtree', sans-serif;
 
   /* Type Scale */
   --text-xs: 0.78rem;
   --text-sm: 0.875rem;
   --text-base: 0.975rem;
   --text-lg: 1.125rem;
-  --text-title: 1.3rem;
-  --text-section: clamp(1.45rem, 2.2vw, 1.85rem);
-  --text-hero: clamp(1.75rem, 3.4vw, 2.5rem);
+  --text-title: 1.32rem;
+  --text-section: clamp(1.42rem, 2.2vw, 1.85rem);
+  --text-hero: clamp(1.68rem, 3.1vw, 2.42rem);
 
-  /* Spacing Scale */
+  /* Spacing Rhythm */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -82,25 +84,26 @@
   --space-8: 2rem;
   --space-10: 2.5rem;
 
-  /* Radii */
+  /* Differentiated Radii */
   --radius-xs: 6px;
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
   --radius-pill: 999px;
 
-  /* Natural Shadows */
-  --shadow-xs: 0 1px 2px rgba(36, 40, 32, 0.04);
-  --shadow-sm: 0 2px 10px rgba(36, 40, 32, 0.05);
-  --shadow-md: 0 10px 28px rgba(36, 40, 32, 0.08);
-  --shadow-lg: 0 18px 42px rgba(36, 40, 32, 0.14);
+  /* Ambient Botanical-Tinted Shadows */
+  --shadow-xs: 0 1px 2px rgba(23, 28, 22, 0.04);
+  --shadow-sm: 0 3px 12px rgba(23, 28, 22, 0.06);
+  --shadow-md: 0 12px 28px rgba(23, 28, 22, 0.09);
+  --shadow-lg: 0 20px 48px rgba(23, 28, 22, 0.16);
 
-  /* Layout */
-  --container-max: 1260px;
+  /* Layout & Semantic Z-Index Scale */
+  --container-max: 1280px;
   --header-height: 66px;
   --bottom-nav-height: 68px;
   --z-sticky: 20;
   --z-header: 40;
+  --z-drawer: 60;
   --z-modal: 80;
 }
 
@@ -110,7 +113,7 @@
   --color-accent-ink: var(--color-shop-ink);
   --color-accent-soft: var(--color-shop-soft);
   --color-accent-soft-ink: var(--color-shop-soft-ink);
-  --color-focus: #C86416;
+  --color-focus: #C95110;
 }
 
 *,
@@ -124,14 +127,14 @@ body {
   margin: 0;
   padding: 0;
   overflow-x: clip;
-  background-color: var(--color-paper);
+  background-color: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-body);
   font-size: 16px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   caret-color: var(--color-accent);
-  scrollbar-color: var(--color-border-strong) var(--color-paper);
+  scrollbar-color: var(--color-border-strong) var(--color-canvas);
 }
 
 ::selection {
@@ -147,6 +150,7 @@ h4 {
   color: var(--color-ink);
   margin: 0;
   line-height: 1.18;
+  letter-spacing: -0.02em;
   overflow-wrap: break-word;
   min-width: 0;
   text-wrap: balance;
@@ -154,6 +158,7 @@ h4 {
 
 p {
   margin: 0;
+  text-wrap: pretty;
 }
 
 button,
@@ -192,6 +197,7 @@ textarea:focus-visible {
 
 .hindi {
   font-family: var(--font-hindi);
+  line-height: 1.48;
 }
 
 @media (prefers-reduced-motion: reduce) {

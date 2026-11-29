@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { MotionConfig, motion } from 'motion/react';
 import {
   Home,
   Mic,
@@ -32,6 +33,11 @@ import type {
   ShopUdhaarData,
 } from './types';
 import { ReceiptModal } from './components/ReceiptModal';
+import { MotionTabStage } from './components/MotionPrimitives';
+import { HomeVoiceOverlay } from './components/HomeVoiceOverlay';
+import { VoiceCapsule } from './components/VoiceCapsule';
+import { MarketplaceFooter } from './components/MarketplaceVisuals';
+import type { FulfillmentType } from './types';
 import {
   CustomerHomeView,
   CustomerVoiceOrderView,
@@ -80,7 +86,7 @@ export function App() {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [shopUdhaar, setShopUdhaar] = useState<ShopUdhaarData | null>(null);
-  const [showDemoGuide, setShowDemoGuide] = useState(true);
+  const [showDemoGuide, setShowDemoGuide] = useState(false);
   const [shopCustomers, setShopCustomers] = useState<Array<{
     customer_id: string;
     customer_name: string;
@@ -91,6 +97,7 @@ export function App() {
   }>>([]);
 
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [voiceOverlayOpen, setVoiceOverlayOpen] = useState(false);
 
   const loadSessionAndShops = useCallback(async () => {
     const [sess, shopRes] = await Promise.all([
@@ -192,6 +199,32 @@ export function App() {
     });
   }
 
+  function handleRemoveFromCart(product: Product) {
+    setCart((prev) => prev.filter((c) => c.product.id !== product.id));
+  }
+
+  async function handleDirectCheckout(opts: { fulfillment: FulfillmentType; paymentMethod: string }) {
+    if (!customer || !selectedShop || cart.length === 0) return;
+    const res = await apiRequest<{ order: Order }>('/api/orders', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: JSON.stringify({
+        shopId: selectedShop.id,
+        items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity })),
+        fulfillmentType: opts.fulfillment,
+        paymentMethod: opts.paymentMethod,
+        source: 'MANUAL',
+        deliveryAddress: customer.delivery_address,
+        idempotencyKey: `basket_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      }),
+    });
+    setCart([]);
+    setToastMsg(`Order ${res.order.order_number} sent to ${res.order.shop_name}!`);
+    await loadCustomerData(customer.id, selectedShopId);
+    await loadShopkeeperData(shopkeeperShopId);
+    setCustomerTab('orders');
+  }
+
   const selectedShop = shops.find((s) => s.id === selectedShopId) ?? shops[0] ?? null;
   const shopkeeperShop = shops.find((s) => s.id === shopkeeperShopId) ?? shops[0] ?? null;
   const pendingShopCount = shopOrders.filter((o) => o.status === 'PENDING').length;
@@ -206,18 +239,19 @@ export function App() {
   ];
 
   const shopNav: Array<{ id: ShopkeeperTab; label: string; icon: typeof Home; badge?: number }> = [
-    { id: 'dashboard', label: 'Counter', icon: LayoutDashboard },
+    { id: 'dashboard', label: 'Dukaan', icon: LayoutDashboard },
     { id: 'orders', label: 'Orders', icon: ClipboardList, badge: pendingShopCount || undefined },
     { id: 'inventory', label: 'Stock', icon: Package },
     { id: 'assistant', label: 'Sahayak', icon: Sparkles },
-    { id: 'insights', label: 'Insights', icon: BarChart3 },
+    { id: 'insights', label: 'Hisab', icon: BarChart3 },
     { id: 'khata', label: 'Khata', icon: BookOpen },
-    { id: 'customers', label: 'Buyers', icon: Users },
+    { id: 'customers', label: 'Grahak', icon: Users },
   ];
 
   const activeNav = role === 'CUSTOMER' ? customerNav : shopNav;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="app-shell" data-mode={role}>
       <header className="topbar">
         <div className="topbar-inner">
@@ -229,25 +263,38 @@ export function App() {
             </div>
           </div>
 
-          <div className="role-switch" role="group" aria-label="Switch demo window">
-            <button
-              type="button"
-              className="role-btn"
-              aria-pressed={role === 'CUSTOMER'}
-              onClick={() => void handleSwitchRole('CUSTOMER')}
-            >
-              <ShoppingBag size={15} aria-hidden="true" />
-              Customer
-            </button>
-            <button
-              type="button"
-              className="role-btn"
-              aria-pressed={role === 'SHOPKEEPER'}
-              onClick={() => void handleSwitchRole('SHOPKEEPER')}
-            >
-              <Store size={15} aria-hidden="true" />
-              Shopkeeper
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {role === 'CUSTOMER' && (
+              <button
+                type="button"
+                className="topbar-mic-btn"
+                onClick={() => setVoiceOverlayOpen(true)}
+                aria-label="Open voice grocery order microphone"
+              >
+                <Mic size={16} aria-hidden="true" />
+                <span className="topbar-mic-label">Speak</span>
+              </button>
+            )}
+            <div className="role-switch" role="group" aria-label="Switch demo window">
+              <button
+                type="button"
+                className="role-btn"
+                aria-pressed={role === 'CUSTOMER'}
+                onClick={() => void handleSwitchRole('CUSTOMER')}
+              >
+                <ShoppingBag size={15} aria-hidden="true" />
+                Customer
+              </button>
+              <button
+                type="button"
+                className="role-btn"
+                aria-pressed={role === 'SHOPKEEPER'}
+                onClick={() => void handleSwitchRole('SHOPKEEPER')}
+              >
+                <Store size={15} aria-hidden="true" />
+                Shopkeeper
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -279,6 +326,14 @@ export function App() {
                     : setShopTab(item.id as ShopkeeperTab)
                 }
               >
+                {current && (
+                  <motion.span
+                    layoutId={`nav-pill-${role}`}
+                    className="rail-active-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    aria-hidden="true"
+                  />
+                )}
                 <span className="rail-item-left">
                   <Icon size={18} aria-hidden="true" />
                   {item.label}
@@ -290,13 +345,39 @@ export function App() {
         </nav>
 
         <main className="main-pane">
-          {showDemoGuide && (
-            <div className="notice-banner order-head" style={{ padding: '0.6rem 1rem' }}>
+          {!loading && (
+            <VoiceCapsule
+              role={role}
+              customer={customer}
+              shop={role === 'CUSTOMER' ? selectedShop : shopkeeperShop}
+              products={role === 'CUSTOMER' ? products : shopProducts}
+              onOrderPlaced={(ord) => {
+                setToastMsg(`Voice Capsule order ${ord.order_number} sent to ${ord.shop_name}!`);
+                if (customer) {
+                  void loadCustomerData(customer.id, selectedShopId);
+                  void loadShopkeeperData(shopkeeperShopId);
+                }
+              }}
+              onShopMutated={async () => {
+                await loadSessionAndShops();
+                await loadShopkeeperData(shopkeeperShopId);
+                if (customer) await loadCustomerData(customer.id, selectedShopId);
+              }}
+            />
+          )}
+          {showDemoGuide ? (
+            <div className="notice-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem' }}>
               <span style={{ fontSize: '0.82rem' }}>
-                <strong>60-sec Demo Flow:</strong> 1) Tap <strong>Speak</strong> &amp; place a Marathi/Hindi order (try Udhaar or Pickup) → 2) Switch to <strong>Shopkeeper</strong> → 3) Accept by voice/tap, Read Aloud &amp; Complete to see live Stock, Parchi &amp; Udhaar Khata.
+                <strong>60-sec Demo Flow:</strong> 1) Open <strong>Speak</strong> &amp; place a Marathi/Hindi order → 2) Switch to <strong>Shopkeeper</strong> → 3) Accept, Read Aloud &amp; Complete to see live Stock, Kirana Parchi &amp; Udhaar Khata.
               </span>
               <button type="button" className="btn-secondary btn-compact" onClick={() => setShowDemoGuide(false)}>
                 Hide
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '-0.75rem' }}>
+              <button type="button" className="btn-secondary btn-compact" onClick={() => setShowDemoGuide(true)}>
+                Demo guide
               </button>
             </div>
           )}
@@ -304,8 +385,17 @@ export function App() {
           {toastMsg && <div className="notice-banner notice-success">{toastMsg}</div>}
 
           {loading || !customer ? (
-            <div className="paper-panel">Loading BolKirana neighbourhood store...</div>
-          ) : role === 'CUSTOMER' ? (
+            <div className="section-block" aria-label="Loading BolKirana">
+              <div className="skeleton-block" style={{ minHeight: '220px' }} />
+              <div className="kpi-grid">
+                <div className="skeleton-block" />
+                <div className="skeleton-block" />
+                <div className="skeleton-block" />
+              </div>
+            </div>
+          ) : (
+            <MotionTabStage tabKey={`${role}-${role === 'CUSTOMER' ? customerTab : shopTab}`}>
+              {role === 'CUSTOMER' ? (
             <>
               {customerTab === 'home' && (
                 <CustomerHomeView
@@ -319,6 +409,10 @@ export function App() {
                   spending={spending}
                   onSelectShop={(id) => void handleSelectShop(id)}
                   onUpdateCart={handleUpdateCart}
+                  onRemoveFromCart={handleRemoveFromCart}
+                  onDirectCheckout={handleDirectCheckout}
+                  onOpenVoiceOverlay={() => setVoiceOverlayOpen(true)}
+                  voiceOverlayOpen={voiceOverlayOpen}
                   onNavigate={(tab) => setCustomerTab(tab)}
                 />
               )}
@@ -377,11 +471,21 @@ export function App() {
                 <CustomerProfileView
                   customer={customer}
                   shops={shops}
+                  selectedShop={selectedShop}
+                  orders={customerOrders}
+                  spending={spending}
+                  udhaar={customerUdhaar}
                   onSaved={async () => {
                     const { customer: updated } = await loadSessionAndShops();
                     setSelectedShopId(updated.preferred_shop_id);
                     await loadCustomerData(updated.id, updated.preferred_shop_id);
                   }}
+                  onOrderPlaced={(ord) => {
+                    setToastMsg(`Auto-order ${ord.order_number} placed at ${ord.shop_name}!`);
+                    void loadCustomerData(customer.id, selectedShopId);
+                    void loadShopkeeperData(shopkeeperShopId);
+                  }}
+                  onOpenOrders={() => setCustomerTab('orders')}
                 />
               )}
             </>
@@ -399,6 +503,11 @@ export function App() {
                         role: 'SHOPKEEPER',
                         body: JSON.stringify({ status }),
                       });
+                      await loadShopkeeperData(shopkeeperShopId);
+                      await loadCustomerData(customer.id, selectedShopId);
+                    }}
+                    onReloadShop={async () => {
+                      await loadSessionAndShops();
                       await loadShopkeeperData(shopkeeperShopId);
                       await loadCustomerData(customer.id, selectedShopId);
                     }}
@@ -442,7 +551,15 @@ export function App() {
                   />
                 )}
                 {shopTab === 'assistant' && (
-                  <ShopkeeperAssistantView shopId={shopkeeperShopId} insights={shopInsights} />
+                  <ShopkeeperAssistantView
+                    shopId={shopkeeperShopId}
+                    insights={shopInsights}
+                    onNavigate={(t) => setShopTab(t as ShopkeeperTab)}
+                    onReloadShop={async () => {
+                      await loadShopkeeperData(shopkeeperShopId);
+                      await loadCustomerData(customer.id, selectedShopId);
+                    }}
+                  />
                 )}
                 {shopTab === 'insights' && <ShopkeeperInsightsView insights={shopInsights} />}
                 {shopTab === 'khata' && (
@@ -461,6 +578,17 @@ export function App() {
                 {shopTab === 'customers' && <ShopkeeperCustomersView customers={shopCustomers} />}
               </>
             )
+          )}
+            </MotionTabStage>
+          )}
+
+          {role === 'CUSTOMER' && !loading && (
+            <MarketplaceFooter
+              selectedShop={selectedShop}
+              onNavigateCustomer={(tab) => setCustomerTab(tab)}
+              onSwitchToShopkeeper={() => void handleSwitchRole('SHOPKEEPER')}
+              onOpenVoice={() => setVoiceOverlayOpen(true)}
+            />
           )}
         </main>
       </div>
@@ -489,8 +617,29 @@ export function App() {
         })}
       </nav>
 
+      {customer && (
+        <HomeVoiceOverlay
+          open={voiceOverlayOpen}
+          customer={customer}
+          selectedShop={selectedShop}
+          products={products}
+          cart={cart}
+          onClose={() => setVoiceOverlayOpen(false)}
+          onSetCart={setCart}
+          onOpenBasketDrawer={() => {
+            setCustomerTab('home');
+          }}
+          onOrderPlaced={(ord) => {
+            setToastMsg(`Voice order ${ord.order_number} sent to ${ord.shop_name}!`);
+            void loadCustomerData(customer.id, selectedShopId);
+            void loadShopkeeperData(shopkeeperShopId);
+          }}
+        />
+      )}
+
       {receiptOrder && <ReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />}
     </div>
+    </MotionConfig>
   );
 }
 export default App;

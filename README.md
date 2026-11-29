@@ -1,99 +1,76 @@
 # BolKirana — बोलकिराना
 
-**Voice-first neighbourhood kirana platform** connecting Indian households with their local dukaan. Built with a shared **SQLite** backend, dual **Customer & Shopkeeper** windows, **Marathi / Hindi / Hinglish / English** voice ordering, **Shopkeeper TTS & confirmed voice commands**, **transactional Udhaar Khata credit ledger**, and a Contemporary Indian Everyday Commerce interface.
+**Voice-first Indian neighbourhood marketplace** connecting households with their local kirana dukaan. Built with a shared **SQLite (WAL)** backend, dual **Customer & Shopkeeper** experiences, **7-language voice ordering** with cross-language semantic deduplication, **Shopkeeper TTS & confirmed voice operations**, **transactional Bahi-Khata (Udhaar ledger)**, and a standalone **Expo SDK 58 Android-first mobile companion**.
 
 ---
 
-## What BolKirana Does & Who It Is For
-- **For Indian Households (Customer Window)**: Discover nearby kirana stores, speak grocery lists naturally in **Marathi, Hindi, Hinglish, or English** (with live text & one-tap phrase fallback), review server-verified prices before placing Self Pickup or Home Delivery orders, track 5-step order progress, receive a digital **Kirana Parchi** receipt, manage approval-based **Monthly Ration** lists, and monitor **Monthly Grocery Budgets** and **Udhaar Khata** balances.
-- **For Neighbourhood Kirana Owners (Shopkeeper Window)**: Manage incoming orders in real time, listen to orders via **Read Aloud (TTS)**, issue confirmed voice order and stock commands, manage bilingual inventory with atomic stock reservation/deduction, record **Customer Udhaar Khata** charges & repayments, track wholesaler expenses & restocks, consult a live SQLite-grounded **AI Sahayak**, and review **Business Insights** (with clear gross-sales vs. net-profit distinction).
-- **How Voice Ordering Works**: Browser `SpeechRecognition` (or typed/sample phrases) sends the transcript to the server (`/api/voice/interpret-order`), which matches only against the selected shop's live SQLite catalogue using deterministic Marathi/Hindi/Hinglish/English NLP (or optional server-side Gemini when `GEMINI_API_KEY` is set). The user always reviews and confirms the basket before any order is saved.
+## Implemented Functionality (Live & Verified)
+
+### Customer Experience
+- **Neighbourhood Storefront & Retail Signboards**: Browse distinct local store identities (*Sharma Kirana & General Store*, *Gupta Provision Mart*, *Patel Daily Needs & Dairy*) backed by live SQLite inventory, aisle discovery, search, and tactile add-to-cart feedback.
+- **Indian Grocery Basket Drawer & Floating Bar**: Shows local names, price per unit, explicit quantity + measurement units (`kg`, `packet`, `litre`), stock-limit feedback, pickup/delivery selection, demo payment methods, and direct idempotent checkout.
+- **End-to-End Voice Commerce (`POST /api/voice/interpret-order`)**:
+  - Accessible directly from the Customer Home screen (`Speak` / `Speak order now`).
+  - Uses browser **Web Speech API** (`SpeechRecognition` / `webkitSpeechRecognition`) with real `AudioContext` microphone level metering when permitted, plus editable transcript and 1-tap phrase fallback.
+  - **7 Indian Languages**: Marathi (`मराठी`), Hindi / Hinglish (`हिन्दी`), Tamil (`தமிழ்`), Telugu (`తెలుగు`), Kannada (`ಕನ್ನಡ`), Malayalam (`മലയാളം`), and English (India).
+  - **Cross-Language Semantic Deduplication**: Recognizes that translated synonyms in the same order refer to the same product (e.g., `"1 kilo sugar and 1 kilo chini"` resolves to `1 kg Refined Sugar` without doubling).
+  - **Explicit Confirmation**: Reads back the exact server-priced basket (`"Kya main ye order shopkeeper ko bhej doon?"`) and requires explicit user confirmation before creating the order.
+- **Household Profile, Smart Budget Auto-Order & Live Tracker (`POST /api/voice/auto-plan`)**: Set a ₹ budget and meal/ration goal (by voice or text), auto-build a basket strictly within budget from live shelf prices, place the order, and track 5-step progress (`Placed → Accepted → Packing → Ready / Out → Delivered`) with a digital **Kirana Parchi** receipt.
+- **Monthly Ration, Grocery Budget & Customer Udhaar**: Approval-gated monthly staple plans, completed-order spending tracker, and synced Udhaar balance.
+
+### Shopkeeper Digital Dukaan
+- **Retail Signboard Counter & Live KPIs**: Category-specific dukaan header, Today/Monthly gross sales (with explicit gross-sales vs net-profit disclaimer), Top Moving Staples chart, and Bahi-Khata cashflow pulse.
+- **Incoming Orders & Read-Aloud TTS**: Atomic stock reservation on `ACCEPTED`, single stock deduction on `COMPLETED`, reservation release on `CANCELLED`/`REJECTED`, and 1-tap **Read Aloud** via browser `speechSynthesis` (web) / `expo-speech` (mobile).
+- **Confirmed Dukaan Voice Counter (`POST /api/voice/interpret-shopkeeper-command`)**:
+  - Read-only queries: `"आज कितने orders आए?"`, `"आज का pending order पढ़ो"`, `"Ananya ka udhaar balance batao"`.
+  - Structured mutation proposals (**always requires explicit confirmation** — `"क्या मैं यह बदलाव कर दूँ?"` — before executing validated REST endpoints): stock updates (`"आटा का stock 20 kilo कर दो"`), price updates (`"चाय का price 150 रुपये कर दो"`), new product creation, order status transitions, and shop profile phone updates (`PATCH /api/shops/:shopId`).
+- **Inventory Ledger, Bahi-Khata (Udhaar), Vendors & Ops Command Center**: TanStack Table inventory, transactional Udhaar charges/repayments, wholesaler purchase restocks, and SQLite-grounded Ops Command Center.
+
+### Native Mobile Companion (`mobile/`)
+- **Expo SDK 58 (`~58.1.0`) + React Native `0.88.1` + Expo Router + Reanimated 4 + TypeScript**.
+- **Real Native Speech-to-Text**: Integrates `expo-speech-recognition` (Android `SpeechRecognizer` + `RECORD_AUDIO` permission) alongside `expo-speech` strictly for Text-to-Speech.
+- **Verification Status**: Passes `tsc --noEmit` (`0` errors), `expo-doctor` (`19/20`), and full Android Hermes bundle export (`3,754` modules). **Note:** Native STT requires an Expo Development Build (`npx expo run:android`); physical Android device runtime has not yet been tested in this environment.
 
 ---
 
-## 60-Second Hackathon Demo Flow
-1. **Customer Voice Order (Marathi / Hindi / Hinglish / English)**: Open **Speak**, choose **मराठी (Marathi)** or **Hindi / Hinglish**, tap the mic or a sample phrase (e.g., `"दादा, २ किलो तांदूळ, १ किलो साखर आणि २ पॅकेट दूध ठेवा"`), pick **Self Pickup / Home Delivery** and **Udhaar / Khata (Demo)** or **Pay at Pickup (Demo)**, and confirm.
-2. **Shopkeeper Counter & Voice Commands**: Switch to **Shopkeeper** in the top bar → open **Orders** → tap **Read aloud** (TTS) to hear the order, or speak/type `"BK-1044 accept karo"` to trigger a confirmed voice transition.
-3. **Live Sync, Stock, Kirana Parchi & Udhaar**: Complete the order to watch stock deduct once, open the serrated **Kirana Parchi** digital receipt, and see the **Udhaar Khata** balance update live in both Shopkeeper **Khata** and Customer **Budget**.
+## Honest AI, Voice & Planned Capabilities
+
+| Capability | Current Implementation | Planned / Not Yet Built |
+|---|---|---|
+| **Voice-to-Text (Web)** | Browser Web Speech API (`mr-IN`, `hi-IN`, `ta-IN`, `te-IN`, `kn-IN`, `ml-IN`, `en-IN`) + editable text fallback | Server-side Whisper/Indic ASR for Firefox/HTTP fallback |
+| **Voice-to-Text (Android)** | `expo-speech-recognition` (requires Expo Dev Build) | Pre-built signed APK / Play Store release |
+| **Order & Command NLP** | Fast deterministic 7-language semantic parser (`< 120 ms` offline); optional server-side `gemini-2.0-flash` when `GEMINI_API_KEY` is set | Generative multi-turn negotiation & live Gemini streaming |
+| **Shopkeeper Sahayak** | Deterministic live SQLite query engine | Generative financial forecasting & supplier WhatsApp ordering |
+| **Authentication & Payments** | `HACKATHON_DEMO_MODE` role switcher + demo payment markers | Production OTP/JWT auth + verified UPI webhooks |
 
 ---
 
-## Quick Start with Docker (Recommended — Zero API Keys Required)
+## Quick Start with Docker (Zero API Keys Required)
 
-### Prerequisites
-- Docker Desktop (Windows/macOS) or Docker Engine + Docker Compose v2+ (Linux)
-- No local Node.js or SQLite installation is required.
-
-### 1. Build and Start (One Command)
-```bash
-docker compose up --build
-```
-Open **http://localhost:3000** in your browser.
-
-To run detached in the background:
 ```bash
 docker compose up --build -d
 ```
+Open **http://localhost:3000** and verify health at `GET http://localhost:3000/api/health`.
 
-### 2. Check Container Status & Health
-```bash
-docker compose ps
-```
-Verify the health endpoint directly:
-- `GET http://localhost:3000/api/health` → returns `{"status":"ok","database":"sqlite_ready",...}`.
+- **SQLite Persistence (Docker):** Named volume `bolkirana_data` mounted at `/app/data/bolkirana.sqlite` (WAL mode). Survives `docker compose down` and container rebuilds.
+- **Deployment (`render.yaml`):** Configured for **Render Free** (Docker runtime, zero cost). Because Render Free does not support persistent disks, SQLite on Render Free is **ephemeral** (re-seeds cleanly on cold start). For durable cloud persistence, upgrade to Render Starter (`disk:`) or deploy the Dockerfile to Railway / Fly.io with a mounted volume, and set `ALLOWED_ORIGINS` to your deployed HTTPS URL.
 
-### 3. View Live Application Logs
-```bash
-docker compose logs -f
-```
+## Run Locally Without Docker (Node 22.13+)
 
-### 4. Stop the Application Safely (Preserves Data)
-```bash
-docker compose down
-```
-This stops and removes the container while keeping your SQLite database intact in its persistent Docker volume.
-
----
-
-## How SQLite Persistence Works
-- Inside the container, BolKirana stores its SQLite database at `/app/data/bolkirana.sqlite` (with WAL mode enabled).
-- `docker-compose.yml` mounts a named Docker volume (`bolkirana_data`) to `/app/data`.
-- All orders, inventory updates, monthly ration plans, budgets, expenses, and Udhaar Khata entries survive `docker compose restart`, `docker compose down`, and container rebuilds.
-- Seed data is idempotent: restarting the container never duplicates stores, products, or demo orders.
-
----
-
-## Optional Environment Variables
-BolKirana starts and runs **100% locally without a `.env` file or any paid API keys**.
-- See `.env.example` for optional configuration:
-  - `PORT` (default `3000`)
-  - `BOLKIRANA_DB_PATH` (default `/app/data/bolkirana.sqlite` in Docker)
-  - `ALLOWED_ORIGINS` (optional comma-separated browser origins for CORS; defaults to localhost dev origins plus same-origin requests)
-  - `GEMINI_API_KEY` (optional, server-side only; when omitted, BolKirana uses its deterministic Marathi/Hindi/Hinglish/English catalogue parser and live SQLite-backed AI Sahayak)
-
-## Security & Hackathon Demo Mode Notice
-- **Hackathon Prototype Only (No Real Authentication)**: The Customer/Shopkeeper role switcher (`HACKATHON_DEMO_MODE`) is **not** production authentication. All seeded records are fictional demo data — **do not enter real customer personal or financial data** into a public demo instance. Production deployment requires per-user authentication (OTP/JWT/session cookies) and verified UPI payment webhooks.
-- **Hardening Included**: Non-root Docker runtime (`USER node`), explicit CORS origin allowlist (`ALLOWED_ORIGINS`), HTTP security headers (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), bounded in-memory rate limiting on AI/voice and write routes, server-side receipt/low-stock scoping, and strict Gemini transcript/quantity validation.
-
----
-
-## Troubleshooting
-- **Port 3000 already in use**: Stop any local Node server running on port `3000`, or change the host port mapping in `docker-compose.yml` (e.g. `"3001:3000"`).
-- **Container shows `unhealthy`**: Run `docker compose logs -f` to inspect startup output and verify `http://localhost:3000/api/health`.
-- **Docker CLI not found after installing Docker Desktop on Windows**: Open a new terminal window (or restart your IDE) so the updated Windows `PATH` is loaded.
-- **Mobile microphone requires HTTPS**: On a phone over LAN Wi-Fi, Chrome/Safari require `localhost` or HTTPS for `SpeechRecognition`. Use `npx cloudflared tunnel --url http://localhost:3000` for an instant HTTPS URL, or use the built-in text box and one-tap Marathi/Hindi sample phrases over HTTP.
-
----
-
-## Run Locally without Docker (Node 22.13+)
 ```bash
 npm install
 npm run build
 npm start
 ```
 
-## Verification & Tests
+## Verification & Automated Tests
+
 ```bash
-npm run typecheck          # TypeScript check (client + server)
-npm test                   # Full backend, Marathi NLP, Udhaar & persistence test suite
+npm run typecheck          # Client + server TypeScript check
+npm test                   # 9-suite backend, 7-language NLP, semantic dedup, Udhaar & security suite
+npm audit                  # Dependency vulnerability audit
 ```
+
+## Security & Hackathon Demo Notice
+- **Hackathon Prototype Only (`HACKATHON_DEMO_MODE`):** Not production authentication. All seeded shops, customers, and balances are fictional demo data — do not enter real personal or financial information into a public demo instance.
+- **Security Hardening Included:** Non-root Docker runtime (`USER node`), explicit CORS allowlist (`ALLOWED_ORIGINS`), HTTP security headers (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), bounded rate limiters, server-side receipt/low-stock/shop-profile scope guards, and strict input/quantity bounds.

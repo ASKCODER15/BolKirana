@@ -1,5 +1,7 @@
 # Dependencies & build outputs
 node_modules/
+mobile/node_modules/
+mobile/.expo/
 dist/
 dist-server/
 
@@ -37,3 +39,8 @@ Thumbs.db
 .idea/
 *.tmp
 *.swp
+mobile/android/
+
+# Built Android APK binaries (attach to GitHub Releases instead of Git history)
+artifacts/apk/*.apk
+*.apk
