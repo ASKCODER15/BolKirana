@@ -124,6 +124,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       package: isShopkeeper
         ? 'com.askcoder15.bolkirana.shopkeeper'
         : 'com.askcoder15.bolkirana.customer',
+      // Downloaded separately from the existing Firebase project. These are public
+      // Android config files, not private keys. They are intentionally not generated here.
+      googleServicesFile: isShopkeeper
+        ? './google-services.shopkeeper.json'
+        : './google-services.customer.json',
       versionCode: 4,
       icon: './assets/bolkirana-mark.jpg',
       adaptiveIcon: {
@@ -149,6 +154,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     plugins: [
       'expo-router',
+      '@react-native-google-signin/google-signin',
       [
         'expo-speech-recognition',
         {
