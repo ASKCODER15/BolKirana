@@ -466,6 +466,17 @@ export async function createMobileFirebaseOrder(
   if (params.items.length === 0) throw new Error('Basket is empty');
 
   const nowIso = new Date().toISOString();
+  const orderId = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `ord_${Date.now()}`;
+
+  // A retry after success returns the saved order before stock is checked again.
+  const existingOrder = await getDoc(doc(db, 'orders', orderId));
+  if (existingOrder.exists()) {
+    const prior = existingOrder.data();
+    if (prior.customerId !== user.uid || prior.storeId !== store.id) {
+      throw new Error('This order reference already belongs to another account or store.');
+    }
+    return mapOrder(orderId, prior);
+  }
   const verifiedItems: Array<{
     productId: string;
     productNameSnapshot: string;
@@ -502,7 +513,6 @@ export async function createMobileFirebaseOrder(
   const deliveryChargePaise = params.fulfillmentType === 'DELIVERY' ? 2000 : 0;
   const totalPaise = Math.round(subtotalPaise + deliveryChargePaise);
   const orderNumber = makeOrderNumber();
-  const orderId = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `ord_${Date.now()}`;
 
   const orderPayload = {
     orderNumber,
@@ -570,7 +580,19 @@ export async function createMobileFirebaseOrder(
     read: false,
     createdAt: nowIso,
   });
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (error) {
+    // Handle two taps that race past the initial existence check.
+    const racedOrder = await getDoc(doc(db, 'orders', orderId));
+    if (racedOrder.exists()) {
+      const prior = racedOrder.data();
+      if (prior.customerId === user.uid && prior.storeId === store.id) {
+        return mapOrder(orderId, prior);
+      }
+    }
+    throw error;
+  }
 
   return mapOrder(orderId, orderPayload);
 }
