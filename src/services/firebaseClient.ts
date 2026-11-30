@@ -4,12 +4,12 @@ import { getAuth, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAPL9JGsJWmJcLlqW0v_hq-eBgfCvL11Jg',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'bolkirana-market-2026.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'bolkirana-market-2026',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'bolkirana-market-2026.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '532862952418',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:532862952418:web:36b933838bec30d7e74fbb',
 };
 
 export const isFirebaseConfigured = Boolean(
