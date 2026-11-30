@@ -334,12 +334,29 @@ export async function registerMobileAccount(params: {
       const existingProfile = await readProfileForUser(firebaseUser, params.role);
       if (existingProfile) return existingProfile;
     } else {
-      const credential = await withTimeout(
-        createUserWithEmailAndPassword(auth, normalizedEmail, params.password),
-        15000,
-        'Creating your login is taking too long. Check your internet connection and try again.'
-      );
-      firebaseUser = credential.user;
+      try {
+        const credential = await withTimeout(
+          createUserWithEmailAndPassword(auth, normalizedEmail, params.password),
+          15000,
+          'Creating your login is taking too long. Check your internet connection and try again.'
+        );
+        firebaseUser = credential.user;
+      } catch (createError) {
+        const code = typeof createError === 'object' && createError && 'code' in createError
+          ? String((createError as { code?: unknown }).code || '')
+          : '';
+        if (code !== 'auth/email-already-in-use') throw createError;
+
+        // A previous attempt may have created the Firebase login but failed before
+        // saving the Dukaan profile. Re-authenticate with the supplied password and
+        // resume the missing profile instead of trapping the user at "email in use".
+        const resumed = await withTimeout(
+          signInWithEmailAndPassword(auth, normalizedEmail, params.password),
+          15000,
+          'We found your login, but could not resume it yet. Check your internet connection and try again.'
+        );
+        firebaseUser = resumed.user;
+      }
     }
 
     await withTimeout(
