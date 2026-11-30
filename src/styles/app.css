@@ -3048,6 +3048,70 @@
   padding: 16px 20px;
 }
 
+.prototype-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+}
+
+.prototype-head strong {
+  font-size: 1rem;
+}
+
+.prototype-app-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  width: 100%;
+}
+
+@media (min-width: 760px) {
+  .prototype-app-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.prototype-app-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: var(--color-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+}
+
+.prototype-app-card.customer-accent {
+  border-top: 4px solid var(--color-customer);
+}
+
+.prototype-app-card.shop-accent {
+  border-top: 4px solid var(--color-shop);
+}
+
+.prototype-app-card img {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  flex: none;
+}
+
+.prototype-app-card h3 {
+  font-size: 0.92rem;
+  margin-bottom: 4px;
+}
+
+.prototype-app-card p {
+  font-size: 0.82rem;
+  color: var(--color-ink-muted);
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
 .prod-auth-card {
   max-width: 520px;
   width: 100%;

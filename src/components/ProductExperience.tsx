@@ -61,10 +61,11 @@ import {
 } from '../services/productService';
 
 const CUSTOMER_APK_URL =
-  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.1/BolKirana-Customer-v1.1.1.apk';
+  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.2/BolKirana-Customer-v1.1.2.apk';
 const DUKAAN_APK_URL =
-  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.1/BolKirana-Dukaan-v1.1.1.apk';
+  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.2/BolKirana-Dukaan-v1.1.2.apk';
 const REPO_URL = 'https://github.com/ASKCODER15/BolKirana';
+const RELEASE_URL = 'https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.2';
 
 const VOICE_LANGS = [
   { code: 'hi-IN', label: 'हिन्दी' },
@@ -506,28 +507,53 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                 </div>
               </section>
 
-              <section className="prod-download-strip">
-                <div>
-                  <strong>Optional Android APKs (`v1.1.1`) &amp; Open Source</strong>
-                  <p className="prod-sub">
-                    Prefer native Android? Both v1.1.1 APKs connect directly over HTTPS to the same live Firebase backend (`bolkirana-market-2026`) — no laptop server required.
-                  </p>
+              <section className="prod-download-strip" aria-labelledby="prototype-title">
+                <div className="prototype-head">
+                  <div>
+                    <strong id="prototype-title">BolKirana Prototype</strong>
+                    <p className="prod-sub">
+                      Native Android builds for the live Firebase backend — no laptop server required.
+                    </p>
+                  </div>
+                  <div className="prod-top-actions">
+                    <a href={REPO_URL} className="btn-secondary btn-compact" target="_blank" rel="noreferrer">
+                      GitHub Repository
+                    </a>
+                    <a href={RELEASE_URL} className="btn-secondary btn-compact" target="_blank" rel="noreferrer">
+                      GitHub Release
+                    </a>
+                    {onEnterOfflineDemo && (
+                      <button type="button" className="btn-secondary btn-compact" onClick={onEnterOfflineDemo}>
+                        Try Offline Hackathon Demo
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="prod-top-actions">
-                  <a href={CUSTOMER_APK_URL} className="btn-primary btn-compact" target="_blank" rel="noreferrer">
-                    <Download size={14} /> Customer APK (v1.1.1)
-                  </a>
-                  <a href={DUKAAN_APK_URL} className="btn-shop btn-compact" target="_blank" rel="noreferrer">
-                    <Download size={14} /> Dukaan APK (v1.1.1)
-                  </a>
-                  <a href={REPO_URL} className="btn-secondary btn-compact" target="_blank" rel="noreferrer">
-                    GitHub Repository
-                  </a>
-                  {onEnterOfflineDemo && (
-                    <button type="button" className="btn-secondary btn-compact" onClick={onEnterOfflineDemo}>
-                      Try Offline Hackathon Demo
-                    </button>
-                  )}
+                <div className="prototype-app-grid">
+                  <article className="prototype-app-card customer-accent">
+                    <img src="/assets/bolkirana-customer-256.png" alt="BolKirana Customer logo" />
+                    <div>
+                      <h3>BolKirana Customer app</h3>
+                      <p>
+                        Speak or type a grocery order in Indian languages, review store proposals and Kirana Parchi receipts, and track delivery.
+                      </p>
+                      <a href={CUSTOMER_APK_URL} className="btn-primary btn-compact" target="_blank" rel="noreferrer">
+                        <Download size={14} /> Customer APK (v1.1.2)
+                      </a>
+                    </div>
+                  </article>
+                  <article className="prototype-app-card shop-accent">
+                    <img src="/assets/bolkirana-dukaan-256.png" alt="BolKirana Dukaan logo" />
+                    <div>
+                      <h3>BolKirana Dukaan app</h3>
+                      <p>
+                        Receive live orders, adjust quantities, send receipts, verify COD/UPI payments, and manage stock and udhaar.
+                      </p>
+                      <a href={DUKAAN_APK_URL} className="btn-shop btn-compact" target="_blank" rel="noreferrer">
+                        <Download size={14} /> Dukaan APK (v1.1.2)
+                      </a>
+                    </div>
+                  </article>
                 </div>
               </section>
             </>
