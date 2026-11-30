@@ -11,7 +11,8 @@ import {
   onSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { getMobileFirestore } from './firebaseClient';
+import { getMobileFirestore, getMobileAuth } from './firebaseClient';
+import { splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from './voiceLanguage';
 import type { MobileAuthProfile } from './firebaseAuth';
 import type { FulfillmentType, Order, Product, Shop, UdhaarBalance } from './api';
 
@@ -85,16 +86,6 @@ export interface MobileFirebaseOrder extends Order {
   revision_count: number;
 }
 
-const NUMBER_WORDS: Record<string, number> = {
-  ek: 1, one: 1, एक: 1, '१': 1, ondru: 1, okati: 1, ondu: 1,
-  do: 2, two: 2, दो: 2, दोन: 2, '२': 2, irandu: 2, rendu: 2, eradu: 2,
-  teen: 3, three: 3, तीन: 3, '३': 3,
-  char: 4, four: 4, चार: 4, '४': 4,
-  paanch: 5, panch: 5, five: 5, पांच: 5, पाच: 5, '५': 5,
-  aadha: 0.5, adha: 0.5, half: 0.5, आधा: 0.5, अर्धा: 0.5,
-  dedh: 1.5, '1.5': 1.5,
-};
-
 /**
  * Shared deterministic 7-language + Hinglish product matcher against live Firestore products.
  * Includes cross-language synonym deduplication (e.g. sugar + chini -> single product entry).
@@ -115,50 +106,48 @@ export function matchMobileVoiceTranscript(
   unmatchedItems: string[];
   semanticNotes: string[];
 } {
-  const cleaned = transcript
-    .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
-    .replace(/\b(aur|and|ani|आणि|और|,|\+)\b/gi, '|');
-  const segments = cleaned
-    .split('|')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const byProductId = new Map<string, { prod: Product; qty: number }>();
+  const segments = splitVoiceOrderSegments(transcript);
+  const byProductId = new Map<string, { prod: Product; qty: number; matchedTerm: string }>();
   const unmatchedItems: string[] = [];
   const semanticNotes: string[] = [];
 
-  for (const seg of segments) {
-    const lower = seg.toLowerCase();
-    let qty = 1;
-    const numMatch = lower.match(/(\d+(?:\.\d+)?)/);
-    if (numMatch) {
-      qty = Math.max(0.5, Math.min(50, Number(numMatch[1])));
-    } else {
-      for (const [w, val] of Object.entries(NUMBER_WORDS)) {
-        if (lower.includes(w)) {
-          qty = val;
-          break;
-        }
+  for (const segment of segments) {
+    const lower = segment.toLocaleLowerCase();
+    let best: { prod: Product; term: string; available: number } | null = null;
+
+    for (const prod of products) {
+      const available = Math.max(0, prod.stock_quantity - prod.reserved_quantity);
+      if (!prod.is_available || available <= 0) continue;
+      const term = getMultilingualProductTerms([prod.name, prod.local_name, prod.aliases || ''])
+        .find((candidate) => lower.includes(candidate.toLocaleLowerCase()));
+      if (term && (!best || term.length > best.term.length)) {
+        best = { prod, term, available };
       }
     }
 
-    const found = products.find((p) => {
-      const tokens = `${p.name} ${p.local_name} ${p.aliases || ''}`
-        .toLowerCase()
-        .split(/[,/\s]+/)
-        .filter((t) => t.length >= 3);
-      return tokens.some((tok) => lower.includes(tok));
-    });
+    if (!best) {
+      if (segment.length > 1) unmatchedItems.push(segment);
+      continue;
+    }
 
-    if (found && found.is_available && found.available_quantity > 0) {
-      const existing = byProductId.get(found.id);
-      if (existing) {
-        semanticNotes.push(`Merged synonym mention for ${found.name} (avoided duplicate entry).`);
-      } else {
-        byProductId.set(found.id, { prod: found, qty: Math.min(found.available_quantity, qty) });
-      }
-    } else if (seg.length > 2) {
-      unmatchedItems.push(seg);
+    const quantity = extractVoiceQuantity(segment);
+    const existing = byProductId.get(best.prod.id);
+    if (existing) {
+      const explicitlyAdditional =
+        /\b(?:add|extra|more|additional|aur add|aur chahiye|और जोड़|ज्यादा)\b/iu.test(segment);
+      const sameTerm = existing.matchedTerm === best.term;
+      const proposed = explicitlyAdditional || sameTerm
+        ? existing.qty + quantity
+        : Math.max(existing.qty, quantity);
+      existing.qty = Math.min(best.available, Number(proposed.toFixed(2)));
+      if (!sameTerm) semanticNotes.push(`Combined translated mentions for ${best.prod.name} without double-counting.`);
+      if (best.term.length > existing.matchedTerm.length) existing.matchedTerm = best.term;
+    } else {
+      byProductId.set(best.prod.id, {
+        prod: best.prod,
+        qty: Math.min(best.available, quantity),
+        matchedTerm: best.term,
+      });
     }
   }
 
@@ -174,6 +163,26 @@ export function matchMobileVoiceTranscript(
     })),
     unmatchedItems,
     semanticNotes,
+  };
+}
+
+export async function checkMobileFirebaseConnection(
+  uid: string
+): Promise<{ connected: true; projectId: string; checkedAt: string }> {
+  const auth = getMobileAuth();
+  if (!auth?.currentUser || auth.currentUser.uid !== uid) {
+    throw new Error('Your BolKirana session is not active. Sign in again and retry.');
+  }
+  const db = getMobileFirestore();
+  if (!db) throw new Error('Firebase is not configured in this app build.');
+  const profile = await getDoc(doc(db, 'users', uid));
+  if (!profile.exists()) {
+    throw new Error('Firebase responded, but your customer/shopkeeper profile could not be read.');
+  }
+  return {
+    connected: true,
+    projectId: 'bolkirana-market-2026',
+    checkedAt: new Date().toISOString(),
   };
 }
 
@@ -539,7 +548,7 @@ export async function createMobileFirebaseOrder(
     createdAt: nowIso,
     updatedAt: nowIso,
   });
-  batch.set(doc(collection(db, 'order_events')), {
+  batch.set(doc(db, 'order_events', `${orderId}_created`), {
     orderId,
     actorId: user.uid,
     actorRole: 'CUSTOMER',
@@ -550,7 +559,7 @@ export async function createMobileFirebaseOrder(
     note: `Order ${orderNumber} sent for store review.`,
     createdAt: nowIso,
   });
-  batch.set(doc(collection(db, 'notifications')), {
+  batch.set(doc(db, 'notifications', `${orderId}_new_order`), {
     recipientId: store.owner_id,
     senderId: user.uid,
     orderId,
