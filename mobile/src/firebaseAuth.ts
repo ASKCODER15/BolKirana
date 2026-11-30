@@ -15,7 +15,7 @@ import {
   updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { collection, doc, getDoc, setDoc, addDoc, type DocumentData } from 'firebase/firestore';
+import { collection, doc, getDoc, setDoc, addDoc, writeBatch, type DocumentData } from 'firebase/firestore';
 import {
   getMobileAuth,
   getMobileFirestore,
@@ -76,6 +76,16 @@ const STARTER_PRODUCTS = [
 ];
 
 let googleSignInConfigured = false;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId) clearTimeout(timeoutId);
+  });
+}
 
 function friendlyErrorMessage(codeOrMessage?: string): string | null {
   switch (codeOrMessage) {
@@ -182,7 +192,11 @@ async function readProfileForUser(
   const db = getMobileFirestore();
   if (!db) throw new Error('Account details are not available right now.');
 
-  const snap = await getDoc(doc(db, 'users', user.uid));
+  const snap = await withTimeout(
+    getDoc(doc(db, 'users', user.uid)),
+    12000,
+    'BolKirana could not reach your account profile. Check your internet connection and try again.'
+  );
   if (!snap.exists()) return null;
 
   const profile = profileFromData(user, snap.data());
@@ -210,11 +224,26 @@ async function createUserAndStoreProfile(params: ProfileRecordParams): Promise<M
   if (!db) throw new Error('Account details are not available right now.');
 
   const nowIso = new Date().toISOString();
-  let storeId = '';
+  const storeId = params.role === 'SHOPKEEPER' ? `store_${params.uid.slice(0, 10)}` : '';
+
+  const profile: MobileAuthProfile = {
+    uid: params.uid,
+    email: params.email.trim().toLowerCase(),
+    displayName: params.displayName.trim(),
+    phone: params.phone.trim(),
+    role: params.role,
+    storeId,
+    deliveryAddress: (params.deliveryAddress || '').trim(),
+    preferredLanguage: 'HINGLISH',
+    photoURL: (params.photoURL || '').trim(),
+  };
+
+  // Save the store, starter catalogue and user profile as one atomic operation.
+  // A slow connection can no longer leave a store with only some starter products.
+  const batch = writeBatch(db);
 
   if (params.role === 'SHOPKEEPER') {
-    storeId = `store_${params.uid.slice(0, 10)}`;
-    await setDoc(doc(db, 'stores', storeId), {
+    batch.set(doc(db, 'stores', storeId), {
       ownerId: params.uid,
       name: (params.storeName || `${params.displayName.trim()}'s Kirana`).trim(),
       ownerName: params.displayName.trim(),
@@ -234,7 +263,8 @@ async function createUserAndStoreProfile(params: ProfileRecordParams): Promise<M
     });
 
     for (const item of STARTER_PRODUCTS) {
-      await addDoc(collection(db, 'products'), {
+      const stableProductId = `${storeId}_${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+      batch.set(doc(db, 'products', stableProductId), {
         ownerId: params.uid,
         storeId,
         name: item.name,
@@ -253,19 +283,7 @@ async function createUserAndStoreProfile(params: ProfileRecordParams): Promise<M
     }
   }
 
-  const profile: MobileAuthProfile = {
-    uid: params.uid,
-    email: params.email.trim().toLowerCase(),
-    displayName: params.displayName.trim(),
-    phone: params.phone.trim(),
-    role: params.role,
-    storeId,
-    deliveryAddress: (params.deliveryAddress || '').trim(),
-    preferredLanguage: 'HINGLISH',
-    photoURL: (params.photoURL || '').trim(),
-  };
-
-  await setDoc(doc(db, 'users', params.uid), {
+  batch.set(doc(db, 'users', params.uid), {
     uid: profile.uid,
     role: profile.role,
     displayName: profile.displayName,
@@ -278,6 +296,12 @@ async function createUserAndStoreProfile(params: ProfileRecordParams): Promise<M
     createdAt: nowIso,
     updatedAt: nowIso,
   });
+
+  await withTimeout(
+    batch.commit(),
+    15000,
+    'Your account was created, but saving the shop profile is taking too long. Check your connection and tap Create Account again to safely finish setup.'
+  );
 
   return profile;
 }
@@ -296,12 +320,54 @@ export async function registerMobileAccount(params: {
   const auth = getMobileAuth();
   if (!auth) throw new Error('Account service is not available right now.');
 
+  const normalizedEmail = params.email.trim().toLowerCase();
   try {
-    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-    await updateProfile(cred.user, { displayName: params.displayName.trim() });
+    let firebaseUser = auth.currentUser;
+
+    if (firebaseUser) {
+      if ((firebaseUser.email || '').trim().toLowerCase() !== normalizedEmail) {
+        throw new Error('Another account is currently signed in. Sign out first, then create your Dukaan account.');
+      }
+
+      // If the previous attempt created the Firebase login but did not finish
+      // the profile, resume setup instead of failing with email-already-in-use.
+      const existingProfile = await readProfileForUser(firebaseUser, params.role);
+      if (existingProfile) return existingProfile;
+    } else {
+      try {
+        const credential = await withTimeout(
+          createUserWithEmailAndPassword(auth, normalizedEmail, params.password),
+          15000,
+          'Creating your login is taking too long. Check your internet connection and try again.'
+        );
+        firebaseUser = credential.user;
+      } catch (createError) {
+        const code = typeof createError === 'object' && createError && 'code' in createError
+          ? String((createError as { code?: unknown }).code || '')
+          : '';
+        if (code !== 'auth/email-already-in-use') throw createError;
+
+        // A previous attempt may have created the Firebase login but failed before
+        // saving the Dukaan profile. Re-authenticate with the supplied password and
+        // resume the missing profile instead of trapping the user at "email in use".
+        const resumed = await withTimeout(
+          signInWithEmailAndPassword(auth, normalizedEmail, params.password),
+          15000,
+          'We found your login, but could not resume it yet. Check your internet connection and try again.'
+        );
+        firebaseUser = resumed.user;
+      }
+    }
+
+    await withTimeout(
+      updateProfile(firebaseUser, { displayName: params.displayName.trim() }),
+      10000,
+      'Your login was created, but updating your name is taking too long. Please retry account setup.'
+    );
+
     return await createUserAndStoreProfile({
-      uid: cred.user.uid,
-      email: params.email.trim().toLowerCase(),
+      uid: firebaseUser.uid,
+      email: normalizedEmail,
       displayName: params.displayName,
       phone: params.phone,
       role: params.role,
@@ -309,13 +375,18 @@ export async function registerMobileAccount(params: {
       storeName: params.storeName,
       storeAddress: params.storeAddress,
       upiId: params.upiId,
-      photoURL: '',
+      photoURL: firebaseUser.photoURL || '',
     });
   } catch (error) {
-    if (isErrorWithCode(error) || (typeof error === 'object' && error && 'code' in error)) {
-      await signOutAll();
+    // Do not sign out after a Firestore timeout: the Firebase login is retained
+    // so the next Create Account attempt can safely resume the profile setup.
+    if (error instanceof Error && (
+      error.message.startsWith('This account') ||
+      error.message.startsWith('Another account')
+    )) {
+      throw error;
     }
-    throw toFriendlyError(error, 'We could not create your account. Please try again.');
+    throw toFriendlyError(error, 'We could not create your account. Check your connection and try again.');
   }
 }
 
@@ -328,22 +399,27 @@ export async function loginMobileAccount(
   if (!auth) throw new Error('Account service is not available right now.');
 
   try {
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    const profile = await readProfileForUser(cred.user, expectedRole);
+    const credential = await withTimeout(
+      signInWithEmailAndPassword(auth, email.trim(), password),
+      15000,
+      'Sign-in is taking too long. Check your internet connection and try again.'
+    );
+    const profile = await readProfileForUser(credential.user, expectedRole);
     if (!profile) {
-      await signOutAll();
-      throw new Error('We could not find this account profile. Please contact support.');
+      throw new Error('Your login exists, but your Dukaan profile setup is unfinished. Choose Create Account and use the same email to finish setup.');
     }
     return profile;
   } catch (error) {
     if (
       error instanceof Error &&
-      (error.message.startsWith('This account') || error.message.startsWith('We could not find'))
+      (error.message.startsWith('This account') ||
+        error.message.startsWith('Your login exists') ||
+        error.message.startsWith('BolKirana could not reach'))
     ) {
       throw error;
     }
     await signOutAll();
-    throw toFriendlyError(error, 'Sign-in failed. Please check your details and try again.');
+    throw toFriendlyError(error, 'Sign-in failed. Check your details and internet connection, then try again.');
   }
 }
 
@@ -449,22 +525,59 @@ export function subscribeMobileAuth(
     return () => {};
   }
 
-  return onAuthStateChanged(auth, async (fbUser) => {
+  let disposed = false;
+  let initialResolved = false;
+  const startupTimeout = setTimeout(() => {
+    if (disposed || initialResolved) return;
+    initialResolved = true;
+    cb({
+      ready: true,
+      user: null,
+      roleError: 'BolKirana is taking too long to restore your session. Check your internet connection and sign in again.',
+    });
+  }, 15000);
+
+  const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+    if (disposed) return;
+
     if (!fbUser) {
+      if (!initialResolved) {
+        initialResolved = true;
+        clearTimeout(startupTimeout);
+      }
       cb({ ready: true, user: null, roleError: '' });
       return;
     }
+
     try {
-      const snap = await getDoc(doc(db, 'users', fbUser.uid));
+      const snap = await withTimeout(
+        getDoc(doc(db, 'users', fbUser.uid)),
+        12000,
+        'BolKirana could not load your profile. Check your internet connection and try signing in again.'
+      );
+      if (disposed) return;
+
       if (!snap.exists()) {
-        // A newly signed-in user may be completing their profile right now.
-        // Keep the Firebase session alive and let the auth screen finish setup.
-        cb({ ready: true, user: null, roleError: '' });
+        if (!initialResolved) {
+          initialResolved = true;
+          clearTimeout(startupTimeout);
+        }
+        cb({
+          ready: true,
+          user: null,
+          roleError: 'Your login is saved, but profile setup is unfinished. Choose Create Account and use the same email to finish setup.',
+        });
         return;
       }
+
       const profile = profileFromData(fbUser, snap.data());
       if (profile.role !== expectedRole) {
         await signOutAll();
+        if (disposed) return;
+        if (!initialResolved) {
+          initialResolved = true;
+          clearTimeout(startupTimeout);
+        }
         cb({
           ready: true,
           user: null,
@@ -472,9 +585,31 @@ export function subscribeMobileAuth(
         });
         return;
       }
+
+      if (!initialResolved) {
+        initialResolved = true;
+        clearTimeout(startupTimeout);
+      }
       cb({ ready: true, user: profile, roleError: '' });
-    } catch {
-      cb({ ready: true, user: null, roleError: '' });
+    } catch (error) {
+      if (disposed) return;
+      if (!initialResolved) {
+        initialResolved = true;
+        clearTimeout(startupTimeout);
+      }
+      cb({
+        ready: true,
+        user: null,
+        roleError: error instanceof Error
+          ? error.message
+          : 'BolKirana could not restore your account. Check your internet connection and try again.',
+      });
     }
   });
+
+  return () => {
+    disposed = true;
+    clearTimeout(startupTimeout);
+    unsubscribe();
+  };
 }
