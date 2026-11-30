@@ -106,7 +106,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const base: ExpoConfig = {
     ...config,
     name: isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana',
-    slug: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana-customer',
+    slug: 'bolkirana',
     scheme: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana',
     version: '1.1.1',
     orientation: 'portrait',

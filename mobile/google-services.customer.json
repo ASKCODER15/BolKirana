@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "532862952418-ahqp8vdo3d5ipsbksorgs4v56hci1iki.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.askcoder15.bolkirana.customer",
+            "certificate_hash": "f8c94f7a3b204ea1233fbc09fd4b368dfa259cdc"
+          }
+        },
+        {
           "client_id": "532862952418-89e27ulvkubvjqjjt01hgjf9ihk9nvp3.apps.googleusercontent.com",
           "client_type": 3
         }
@@ -42,6 +50,14 @@
         }
       },
       "oauth_client": [
+        {
+          "client_id": "532862952418-cb07ngm91c1fvq7ivq45hg00qaoab33i.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.askcoder15.bolkirana.shopkeeper",
+            "certificate_hash": "d7f85760fc81fb3be87b39dbd978419042d7d008"
+          }
+        },
         {
           "client_id": "532862952418-89e27ulvkubvjqjjt01hgjf9ihk9nvp3.apps.googleusercontent.com",
           "client_type": 3
