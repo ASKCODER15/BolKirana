@@ -1,12 +1,27 @@
+import { Platform } from 'react-native';
+import {
+  GoogleSignin,
+  isErrorWithCode,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signOut,
-  onAuthStateChanged,
   updateProfile,
+  type User as FirebaseUser,
 } from 'firebase/auth';
-import { collection, doc, getDoc, setDoc, addDoc } from 'firebase/firestore';
-import { getMobileAuth, getMobileFirestore } from './firebaseClient';
+import { collection, doc, getDoc, setDoc, addDoc, type DocumentData } from 'firebase/firestore';
+import {
+  getMobileAuth,
+  getMobileFirestore,
+  GOOGLE_WEB_CLIENT_ID,
+  isGoogleSignInConfigured,
+} from './firebaseClient';
 import type { UserRole } from './api';
 
 export interface MobileAuthProfile {
@@ -18,6 +33,35 @@ export interface MobileAuthProfile {
   storeId: string;
   deliveryAddress: string;
   preferredLanguage: string;
+  photoURL: string;
+}
+
+export interface GoogleProfileDraft {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  role: UserRole;
+}
+
+export type GoogleSignInResult =
+  | { kind: 'profile'; profile: MobileAuthProfile }
+  | { kind: 'profile_setup'; draft: GoogleProfileDraft };
+
+export interface ProfileCompletionParams {
+  displayName: string;
+  phone: string;
+  deliveryAddress?: string;
+  storeName?: string;
+  storeAddress?: string;
+  upiId?: string;
+}
+
+interface ProfileRecordParams extends ProfileCompletionParams {
+  uid: string;
+  email: string;
+  role: UserRole;
+  photoURL?: string;
 }
 
 const STARTER_PRODUCTS = [
@@ -26,36 +70,152 @@ const STARTER_PRODUCTS = [
   { name: 'Refined Sugar', localName: 'चीनी / साखर', aliases: 'sugar,chini,sakhar,sarkkarai,chakkera,sakkare,panchasara', category: 'Staples', unit: 'kg', pricePaise: 4800, stockQuantity: 25 },
   { name: 'Fresh Toned Milk', localName: 'ताज़ा दूध', aliases: 'milk,doodh,dudh,paal,paalu,haalu', category: 'Dairy', unit: 'packet', pricePaise: 3400, stockQuantity: 30 },
   { name: 'Toor Dal', localName: 'तूर दाल', aliases: 'dal,daal,tur dal,toor dal,paruppu', category: 'Pulses', unit: 'kg', pricePaise: 16500, stockQuantity: 20 },
-  { name: 'Haldi Turmeric Powder', localName: 'हल्दी मसाला', aliases: 'haldi,turmeric,manjal,pasupu', category: 'Spices', unit: 'packet', pricePaise: 6200, stockQuantity: 24 },
+  { name: 'Haldi Turmeric Powder', localName: 'हल्दी मसाला', aliases: 'haldi,turmeric,manjal,pasupu,halad', category: 'Spices', unit: 'packet', pricePaise: 6200, stockQuantity: 24 },
   { name: 'Assam Tea Powder', localName: 'चाय पत्ती', aliases: 'tea,chai,chaha,tea powder', category: 'Beverages', unit: 'packet', pricePaise: 15000, stockQuantity: 18 },
-  { name: 'Sunflower Cooking Oil', localName: 'खाद्य तेल', aliases: 'oil,tel,ennai,cooking oil', category: 'Oils', unit: 'litre', pricePaise: 14500, stockQuantity: 22 },
+  { name: 'Sunflower Cooking Oil', localName: 'सूरजमुखी तेल', aliases: 'oil,tel,ennai,cooking oil', category: 'Oils', unit: 'litre', pricePaise: 14500, stockQuantity: 22 },
 ];
 
-export async function registerMobileAccount(params: {
-  email: string;
-  password: string;
-  displayName: string;
-  phone: string;
-  role: UserRole;
-  deliveryAddress?: string;
-  storeName?: string;
-  storeAddress?: string;
-  upiId?: string;
-}): Promise<MobileAuthProfile> {
-  const auth = getMobileAuth();
-  const db = getMobileFirestore();
-  if (!auth || !db) throw new Error('Firebase is not configured for this build.');
+let googleSignInConfigured = false;
 
-  const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-  await updateProfile(cred.user, { displayName: params.displayName.trim() });
-  const uid = cred.user.uid;
+function friendlyErrorMessage(codeOrMessage?: string): string | null {
+  switch (codeOrMessage) {
+    case 'auth/invalid-email':
+      return 'Enter a valid email address.';
+    case 'auth/missing-password':
+      return 'Enter your password.';
+    case 'auth/weak-password':
+      return 'Use a password with at least 6 characters.';
+    case 'auth/email-already-in-use':
+      return 'An account already exists with this email. Try signing in instead.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+      return 'Email or password is incorrect. Please try again.';
+    case 'auth/user-not-found':
+      return 'We could not find an account with this email.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'Check your internet connection and try again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email. Sign in using the method you used before.';
+    case statusCodes.SIGN_IN_CANCELLED:
+      return 'Google sign-in was cancelled.';
+    case statusCodes.IN_PROGRESS:
+      return 'A Google sign-in is already in progress. Please try again.';
+    case statusCodes.PLAY_SERVICES_NOT_AVAILABLE:
+      return 'Google Play Services are not available on this device.';
+    default:
+      return null;
+  }
+}
+
+function toFriendlyError(error: unknown, fallback: string): Error {
+  const code = isErrorWithCode(error)
+    ? error.code
+    : typeof error === 'object' && error && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  return new Error(friendlyErrorMessage(code) || fallback);
+}
+
+function roleMismatchMessage(expectedRole: UserRole): string {
+  return expectedRole === 'CUSTOMER'
+    ? 'This account belongs to a shopkeeper. Please use BolKirana Dukaan for this account.'
+    : 'This account belongs to a customer. Please use BolKirana Customer for this account.';
+}
+
+function ensureGoogleSignInConfigured(): void {
+  if (Platform.OS === 'web') {
+    throw new Error('Google sign-in is available in the Android app.');
+  }
+  if (!isGoogleSignInConfigured) {
+    throw new Error('Google sign-in is not available in this build. Please use email and password.');
+  }
+  if (!googleSignInConfigured) {
+    GoogleSignin.configure({
+      webClientId: GOOGLE_WEB_CLIENT_ID,
+      offlineAccess: false,
+    });
+    googleSignInConfigured = true;
+  }
+}
+
+async function signOutGoogleQuietly(): Promise<void> {
+  try {
+    await GoogleSignin.signOut();
+  } catch {
+    // Google sign-out may fail when no Google session exists; Firebase sign-out is authoritative.
+  }
+}
+
+async function signOutAll(): Promise<void> {
+  const auth = getMobileAuth();
+  if (auth) {
+    try {
+      await signOut(auth);
+    } catch {
+      // Keep clearing local auth state even if the network is unavailable.
+    }
+  }
+  await signOutGoogleQuietly();
+}
+
+function profileFromData(user: FirebaseUser, data: DocumentData): MobileAuthProfile {
+  const role: UserRole = data.role === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER';
+  return {
+    uid: user.uid,
+    email: String(data.email || user.email || ''),
+    displayName: String(data.displayName || data.name || user.displayName || 'User'),
+    phone: String(data.phone || ''),
+    role,
+    storeId: String(data.storeId || data.preferredStoreId || ''),
+    deliveryAddress: String(data.deliveryAddress || data.address || ''),
+    preferredLanguage: String(data.preferredLanguage || 'HINGLISH'),
+    photoURL: String(data.photoURL || user.photoURL || ''),
+  };
+}
+
+async function readProfileForUser(
+  user: FirebaseUser,
+  expectedRole: UserRole
+): Promise<MobileAuthProfile | null> {
+  const db = getMobileFirestore();
+  if (!db) throw new Error('Account details are not available right now.');
+
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  if (!snap.exists()) return null;
+
+  const profile = profileFromData(user, snap.data());
+  if (profile.role !== expectedRole) {
+    await signOutAll();
+    throw new Error(roleMismatchMessage(expectedRole));
+  }
+  return profile;
+}
+
+function validateProfileCompletion(params: ProfileCompletionParams, role: UserRole): void {
+  if (!params.displayName.trim()) {
+    throw new Error('Please enter the full name.');
+  }
+  if (!params.phone.trim()) {
+    throw new Error('Please enter the phone number.');
+  }
+  if (role === 'SHOPKEEPER' && !params.storeName?.trim()) {
+    throw new Error('Please enter the kirana store name.');
+  }
+}
+
+async function createUserAndStoreProfile(params: ProfileRecordParams): Promise<MobileAuthProfile> {
+  const db = getMobileFirestore();
+  if (!db) throw new Error('Account details are not available right now.');
+
   const nowIso = new Date().toISOString();
   let storeId = '';
 
   if (params.role === 'SHOPKEEPER') {
-    storeId = `store_${uid.slice(0, 10)}`;
+    storeId = `store_${params.uid.slice(0, 10)}`;
     await setDoc(doc(db, 'stores', storeId), {
-      ownerId: uid,
+      ownerId: params.uid,
       name: (params.storeName || `${params.displayName.trim()}'s Kirana`).trim(),
       ownerName: params.displayName.trim(),
       description: 'Neighbourhood kirana & fresh daily essentials',
@@ -75,7 +235,7 @@ export async function registerMobileAccount(params: {
 
     for (const item of STARTER_PRODUCTS) {
       await addDoc(collection(db, 'products'), {
-        ownerId: uid,
+        ownerId: params.uid,
         storeId,
         name: item.name,
         localName: item.localName,
@@ -94,7 +254,7 @@ export async function registerMobileAccount(params: {
   }
 
   const profile: MobileAuthProfile = {
-    uid,
+    uid: params.uid,
     email: params.email.trim().toLowerCase(),
     displayName: params.displayName.trim(),
     phone: params.phone.trim(),
@@ -102,16 +262,18 @@ export async function registerMobileAccount(params: {
     storeId,
     deliveryAddress: (params.deliveryAddress || '').trim(),
     preferredLanguage: 'HINGLISH',
+    photoURL: (params.photoURL || '').trim(),
   };
 
-  await setDoc(doc(db, 'users', uid), {
-    uid,
+  await setDoc(doc(db, 'users', params.uid), {
+    uid: profile.uid,
     role: profile.role,
     displayName: profile.displayName,
     email: profile.email,
     phone: profile.phone,
     deliveryAddress: profile.deliveryAddress,
     preferredLanguage: profile.preferredLanguage,
+    photoURL: profile.photoURL,
     storeId,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -120,48 +282,160 @@ export async function registerMobileAccount(params: {
   return profile;
 }
 
+export async function registerMobileAccount(params: {
+  email: string;
+  password: string;
+  displayName: string;
+  phone: string;
+  role: UserRole;
+  deliveryAddress?: string;
+  storeName?: string;
+  storeAddress?: string;
+  upiId?: string;
+}): Promise<MobileAuthProfile> {
+  const auth = getMobileAuth();
+  if (!auth) throw new Error('Account service is not available right now.');
+
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+    await updateProfile(cred.user, { displayName: params.displayName.trim() });
+    return await createUserAndStoreProfile({
+      uid: cred.user.uid,
+      email: params.email.trim().toLowerCase(),
+      displayName: params.displayName,
+      phone: params.phone,
+      role: params.role,
+      deliveryAddress: params.deliveryAddress,
+      storeName: params.storeName,
+      storeAddress: params.storeAddress,
+      upiId: params.upiId,
+      photoURL: '',
+    });
+  } catch (error) {
+    if (isErrorWithCode(error) || (typeof error === 'object' && error && 'code' in error)) {
+      await signOutAll();
+    }
+    throw toFriendlyError(error, 'We could not create your account. Please try again.');
+  }
+}
+
 export async function loginMobileAccount(
   email: string,
   password: string,
   expectedRole: UserRole
 ): Promise<MobileAuthProfile> {
   const auth = getMobileAuth();
-  const db = getMobileFirestore();
-  if (!auth || !db) throw new Error('Firebase is not configured for this build.');
+  if (!auth) throw new Error('Account service is not available right now.');
 
-  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-  const snap = await getDoc(doc(db, 'users', cred.user.uid));
-  if (!snap.exists()) {
-    await signOut(auth);
-    throw new Error('User profile not found. Please register a new account.');
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    const profile = await readProfileForUser(cred.user, expectedRole);
+    if (!profile) {
+      await signOutAll();
+      throw new Error('We could not find this account profile. Please contact support.');
+    }
+    return profile;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('This account') || error.message.startsWith('We could not find'))
+    ) {
+      throw error;
+    }
+    await signOutAll();
+    throw toFriendlyError(error, 'Sign-in failed. Please check your details and try again.');
+  }
+}
+
+export async function loginMobileWithGoogle(expectedRole: UserRole): Promise<GoogleSignInResult> {
+  const auth = getMobileAuth();
+  if (!auth) throw new Error('Account service is not available right now.');
+
+  ensureGoogleSignInConfigured();
+
+  try {
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+    const response = await GoogleSignin.signIn();
+    if (!isSuccessResponse(response)) {
+      throw new Error('Google sign-in was cancelled.');
+    }
+
+    const tokens = await GoogleSignin.getTokens();
+    const credential = GoogleAuthProvider.credential(tokens.idToken, tokens.accessToken);
+    const result = await signInWithCredential(auth, credential);
+    const profile = await readProfileForUser(result.user, expectedRole);
+
+    if (profile) {
+      return { kind: 'profile', profile };
+    }
+
+    const googleUser = response.data.user;
+    return {
+      kind: 'profile_setup',
+      draft: {
+        uid: result.user.uid,
+        email: String(googleUser.email || result.user.email || ''),
+        displayName: String(googleUser.name || result.user.displayName || ''),
+        photoURL: String(googleUser.photo || result.user.photoURL || ''),
+        role: expectedRole,
+      },
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('This account') || error.message.includes('Google sign-in'))
+    ) {
+      throw error;
+    }
+    await signOutAll();
+    throw toFriendlyError(error, 'Google sign-in could not be completed. Please try again.');
+  }
+}
+
+export async function completeGoogleProfile(
+  draft: GoogleProfileDraft,
+  params: ProfileCompletionParams
+): Promise<MobileAuthProfile> {
+  const auth = getMobileAuth();
+  if (!auth) throw new Error('Account service is not available right now.');
+
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== draft.uid) {
+    await signOutAll();
+    throw new Error('Your sign-in session expired. Please sign in again.');
   }
 
-  const data = snap.data();
-  const actualRole = (data.role === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER') as UserRole;
-  if (actualRole !== expectedRole) {
-    await signOut(auth);
-    throw new Error(
-      expectedRole === 'CUSTOMER'
-        ? 'This account is registered as a Shopkeeper. Please sign in using the BolKirana Dukaan app.'
-        : 'This account is registered as a Customer. Please sign in using the BolKirana Customer app.'
-    );
-  }
+  validateProfileCompletion(params, draft.role);
 
-  return {
-    uid: cred.user.uid,
-    email: String(data.email || cred.user.email || ''),
-    displayName: String(data.displayName || cred.user.displayName || 'User'),
-    phone: String(data.phone || ''),
-    role: actualRole,
-    storeId: String(data.storeId || ''),
-    deliveryAddress: String(data.deliveryAddress || ''),
-    preferredLanguage: String(data.preferredLanguage || 'HINGLISH'),
-  };
+  try {
+    const existing = await readProfileForUser(currentUser, draft.role);
+    if (existing) return existing;
+
+    await updateProfile(currentUser, {
+      displayName: params.displayName.trim(),
+      photoURL: draft.photoURL || null,
+    });
+
+    return await createUserAndStoreProfile({
+      uid: draft.uid,
+      email: draft.email,
+      displayName: params.displayName,
+      phone: params.phone,
+      role: draft.role,
+      deliveryAddress: params.deliveryAddress,
+      storeName: params.storeName,
+      storeAddress: params.storeAddress,
+      upiId: params.upiId,
+      photoURL: draft.photoURL,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('This account')) throw error;
+    throw toFriendlyError(error, 'We could not save your profile. Please try again.');
+  }
 }
 
 export async function logoutMobileAccount(): Promise<void> {
-  const auth = getMobileAuth();
-  if (auth) await signOut(auth);
+  await signOutAll();
 }
 
 export function subscribeMobileAuth(
@@ -183,38 +457,22 @@ export function subscribeMobileAuth(
     try {
       const snap = await getDoc(doc(db, 'users', fbUser.uid));
       if (!snap.exists()) {
-        await signOut(auth);
+        // A newly signed-in user may be completing their profile right now.
+        // Keep the Firebase session alive and let the auth screen finish setup.
         cb({ ready: true, user: null, roleError: '' });
         return;
       }
-      const data = snap.data();
-      const actualRole = (data.role === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER') as UserRole;
-      if (actualRole !== expectedRole) {
-        await signOut(auth);
+      const profile = profileFromData(fbUser, snap.data());
+      if (profile.role !== expectedRole) {
+        await signOutAll();
         cb({
           ready: true,
           user: null,
-          roleError:
-            expectedRole === 'CUSTOMER'
-              ? 'Shopkeeper accounts must sign in using the BolKirana Dukaan app.'
-              : 'Customer accounts must sign in using the BolKirana Customer app.',
+          roleError: roleMismatchMessage(expectedRole),
         });
         return;
       }
-      cb({
-        ready: true,
-        user: {
-          uid: fbUser.uid,
-          email: String(data.email || fbUser.email || ''),
-          displayName: String(data.displayName || fbUser.displayName || 'User'),
-          phone: String(data.phone || ''),
-          role: actualRole,
-          storeId: String(data.storeId || ''),
-          deliveryAddress: String(data.deliveryAddress || ''),
-          preferredLanguage: String(data.preferredLanguage || 'HINGLISH'),
-        },
-        roleError: '',
-      });
+      cb({ ready: true, user: profile, roleError: '' });
     } catch {
       cb({ ready: true, user: null, roleError: '' });
     }

@@ -84,6 +84,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
   };
 
+  // Public OAuth Web Client ID from the existing Firebase/Google project.
+  // It is not a secret: the native Google SDK needs it to mint the ID token
+  // that Firebase Auth exchanges for a real signed-in user.
+  const googleCfg = {
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '',
+  };
+
   if (
     backendMode === 'firebase' &&
     (!firebaseCfg.apiKey || !firebaseCfg.authDomain || !firebaseCfg.projectId)
@@ -111,6 +118,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       suggestedLanUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_LAN_API_URL || '') : '',
       allowLanCleartext,
       firebase: firebaseCfg,
+      google: googleCfg,
     },
     android: {
       package: isShopkeeper
