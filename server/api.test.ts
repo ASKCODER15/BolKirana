@@ -771,4 +771,20 @@ describe('BolKirana Backend & Business Logic Acceptance Suite', () => {
     assert.ok(custNotifs.json.notifications.length >= 3);
     assert.ok(shopNotifs.json.notifications.length >= 2);
   });
+
+  it('12. Mixed Hindi-English voice orders split and match all requested products', async () => {
+    const voice = await req('/api/voice/interpret-order', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: { transcript: 'दो kilo chawal aur one packet namak', shopId: 'store_sharma' },
+    });
+    assert.equal(voice.status, 200);
+    assert.equal(voice.json.detectedLanguage, 'HINGLISH');
+    assert.equal(voice.json.matchedItems.length, 2);
+    const rice = voice.json.matchedItems.find((item: { productId: string }) => item.productId === 'p_rice');
+    const salt = voice.json.matchedItems.find((item: { productId: string }) => item.productId === 'p_salt');
+    assert.equal(rice?.quantity, 2);
+    assert.equal(salt?.quantity, 1);
+  });
+
 });
