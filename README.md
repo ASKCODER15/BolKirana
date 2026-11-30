@@ -259,7 +259,7 @@ The reported project verification includes:
 |---|---|
 | Root TypeScript check | Passed |
 | Mobile TypeScript check | Passed |
-| Automated test suites | 11/11 passed |
+| Automated test suites | 12/12 passed in GitHub Actions |
 | Live Firebase cross-client E2E tests | 10/10 passed |
 | Production web build | Passed |
 | Docker configuration and image build | Passed |
