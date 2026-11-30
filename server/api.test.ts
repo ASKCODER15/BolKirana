@@ -781,6 +781,7 @@ describe('BolKirana Backend & Business Logic Acceptance Suite', () => {
     assert.equal(voice.status, 200);
     assert.equal(voice.json.detectedLanguage, 'HINGLISH');
     assert.equal(voice.json.matchedItems.length, 2);
+    console.log('MIXED_VOICE_RESULT', JSON.stringify(voice.json.matchedItems));
     const rice = voice.json.matchedItems.find((item: { productId: string }) => item.productId === 'p_rice');
     const salt = voice.json.matchedItems.find((item: { productId: string }) => item.productId === 'p_salt');
     assert.equal(rice?.quantity, 2);
