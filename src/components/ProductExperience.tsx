@@ -65,11 +65,11 @@ import {
 } from '../services/productService';
 
 const CUSTOMER_APK_URL =
-  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.2/BolKirana-Customer-v1.1.2.apk';
+  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.3/BolKirana-Customer-v1.1.3.apk';
 const DUKAAN_APK_URL =
-  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.2/BolKirana-Dukaan-v1.1.2.apk';
+  'https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.3/BolKirana-Dukaan-v1.1.3.apk';
 const REPO_URL = 'https://github.com/ASKCODER15/BolKirana';
-const RELEASE_URL = 'https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.2';
+const RELEASE_URL = 'https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.3';
 
 const VOICE_LANGS = [
   { code: 'hi-IN', label: 'हिन्दी' },
@@ -606,7 +606,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                         Speak or type a grocery order in Indian languages, review store proposals and Kirana Parchi receipts, and track delivery.
                       </p>
                       <a href={CUSTOMER_APK_URL} className="btn-primary btn-compact" target="_blank" rel="noreferrer">
-                        <Download size={14} /> Customer APK (v1.1.2)
+                        <Download size={14} /> Customer APK (v1.1.3)
                       </a>
                     </div>
                   </article>
@@ -618,7 +618,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                         Receive live orders, adjust quantities, send receipts, verify COD/UPI payments, and manage stock and udhaar.
                       </p>
                       <a href={DUKAAN_APK_URL} className="btn-shop btn-compact" target="_blank" rel="noreferrer">
-                        <Download size={14} /> Dukaan APK (v1.1.2)
+                        <Download size={14} /> Dukaan APK (v1.1.3)
                       </a>
                     </div>
                   </article>

@@ -2,13 +2,13 @@
 
 Standalone React Native + Expo SDK 58 + Expo Router v58 + TypeScript + React Native Reanimated v4 application under `mobile/`.
 
-## Dual Backend Mode Support (`v1.1.0`)
+## Dual Backend Mode Support (`v1.1.3`)
 
 BolKirana Mobile supports two strictly isolated backend modes (never mixed in a single session or transaction):
 
 1. **Firebase Spark Mode (Default — `EXPO_PUBLIC_BACKEND_MODE=firebase`):**
    - Connects directly over HTTPS to Firebase project `bolkirana-market-2026` (same backend as `https://bolkirana-market-2026.web.app`).
-   - Uses Firebase Email/Password Auth with persistent React Native storage (`expo-file-system`), role-locked Customer vs Shopkeeper authentication, real-time Firestore `onSnapshot` sync (`stores`, `products`, `orders`, `receipts`, `customer_responses`, `payments`, `order_events`, `notifications`, `udhaar_ledger`), and `BOLKIRANA_ALLOW_LAN_CLEARTEXT=false` (HTTPS only).
+   - Uses Firebase Email/Password and native Google Sign-In with persistent React Native storage (`expo-file-system`), role-locked Customer vs Shopkeeper authentication, real-time Firestore `onSnapshot` sync (`stores`, `products`, `orders`, `receipts`, `customer_responses`, `payments`, `order_events`, `notifications`, `udhaar_ledger`), and `BOLKIRANA_ALLOW_LAN_CLEARTEXT=false` (HTTPS only).
    - Configure public client variables in `mobile/.env` (see `mobile/.env.example`; never commit `.env`).
 2. **Express + SQLite Mode (`EXPO_PUBLIC_BACKEND_MODE=express`):**
    - Preserves backward compatibility with the local Express + SQLite Docker backend (`http://10.0.2.2:3000` on emulator or LAN IP on controlled demo Wi-Fi with `BOLKIRANA_ALLOW_LAN_CLEARTEXT=true`).
@@ -46,7 +46,7 @@ Configure `EXPO_PUBLIC_API_URL` at build time (optional) or edit and test the **
 2. **Physical Android over Wi-Fi:** `http://<WINDOWS-PC-LAN-IP>:3000` (e.g. `http://192.168.31.55:3000`; requires controlled demo Wi-Fi + Windows Firewall inbound TCP 3000 Private profile rule)
 3. **Public Cloud / HTTPS Backend:** `https://<actual-deployed-domain>`
 
-### Android Cleartext Policy & Dual APK Builds (`versionCode: 2` / `1.0.1`)
+### Android Cleartext Policy & Dual APK Builds (`versionCode: 6` / `1.1.3`)
 - Local hackathon test APKs set `BOLKIRANA_ALLOW_LAN_CLEARTEXT=true` (enabling `network_security_config.xml` + `usesCleartextTraffic="true"` strictly for controlled LAN demo testing with fictional data — never real financial or personal data).
 - Production builds set `BOLKIRANA_ALLOW_LAN_CLEARTEXT=false` to disallow cleartext HTTP and enforce HTTPS.
 
