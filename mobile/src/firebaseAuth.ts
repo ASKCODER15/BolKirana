@@ -516,7 +516,13 @@ export async function logoutMobileAccount(): Promise<void> {
 
 export function subscribeMobileAuth(
   expectedRole: UserRole,
-  cb: (state: { ready: boolean; user: MobileAuthProfile | null; roleError: string }) => void
+  cb: (state: {
+    ready: boolean;
+    user: MobileAuthProfile | null;
+    roleError: string;
+    profileError?: string;
+    retryProfile?: () => void;
+  }) => void
 ): () => void {
   const auth = getMobileAuth();
   const db = getMobileFirestore();
@@ -526,42 +532,18 @@ export function subscribeMobileAuth(
   }
 
   let disposed = false;
-  let initialResolved = false;
-  const startupTimeout = setTimeout(() => {
-    if (disposed || initialResolved) return;
-    initialResolved = true;
-    cb({
-      ready: true,
-      user: null,
-      roleError: 'BolKirana is taking too long to restore your session. Check your internet connection and sign in again.',
-    });
-  }, 15000);
+  let generation = 0;
+  let retryCurrentProfile = () => {};
 
-  const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-    if (disposed) return;
-
-    if (!fbUser) {
-      if (!initialResolved) {
-        initialResolved = true;
-        clearTimeout(startupTimeout);
-      }
-      cb({ ready: true, user: null, roleError: '' });
-      return;
-    }
-
+  const loadProfile = async (fbUser: FirebaseUser, expectedGeneration: number) => {
     try {
       const snap = await withTimeout(
         getDoc(doc(db, 'users', fbUser.uid)),
         12000,
-        'BolKirana could not load your profile. Check your internet connection and try signing in again.'
+        'Your Firebase session is still active, but your profile could not be loaded. Check your connection and retry.'
       );
-      if (disposed) return;
-
+      if (disposed || expectedGeneration !== generation) return;
       if (!snap.exists()) {
-        if (!initialResolved) {
-          initialResolved = true;
-          clearTimeout(startupTimeout);
-        }
         cb({
           ready: true,
           user: null,
@@ -569,47 +551,50 @@ export function subscribeMobileAuth(
         });
         return;
       }
-
       const profile = profileFromData(fbUser, snap.data());
       if (profile.role !== expectedRole) {
         await signOutAll();
-        if (disposed) return;
-        if (!initialResolved) {
-          initialResolved = true;
-          clearTimeout(startupTimeout);
-        }
-        cb({
-          ready: true,
-          user: null,
-          roleError: roleMismatchMessage(expectedRole),
-        });
+        if (disposed || expectedGeneration !== generation) return;
+        cb({ ready: true, user: null, roleError: roleMismatchMessage(expectedRole) });
         return;
-      }
-
-      if (!initialResolved) {
-        initialResolved = true;
-        clearTimeout(startupTimeout);
       }
       cb({ ready: true, user: profile, roleError: '' });
     } catch (error) {
-      if (disposed) return;
-      if (!initialResolved) {
-        initialResolved = true;
-        clearTimeout(startupTimeout);
-      }
+      if (disposed || expectedGeneration !== generation) return;
       cb({
-        ready: true,
+        ready: false,
         user: null,
-        roleError: error instanceof Error
+        roleError: '',
+        profileError: error instanceof Error
           ? error.message
-          : 'BolKirana could not restore your account. Check your internet connection and try again.',
+          : 'Your Firebase session is still active, but your profile could not be loaded. Check your connection and retry.',
+        retryProfile: retryCurrentProfile,
       });
     }
+  };
+
+  retryCurrentProfile = () => {
+    const fbUser = auth.currentUser;
+    if (disposed || !fbUser) return;
+    const nextGeneration = ++generation;
+    cb({ ready: false, user: null, roleError: '' });
+    void loadProfile(fbUser, nextGeneration);
+  };
+
+  const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+    if (disposed) return;
+    const currentGeneration = ++generation;
+    if (!fbUser) {
+      cb({ ready: true, user: null, roleError: '' });
+      return;
+    }
+    cb({ ready: false, user: null, roleError: '' });
+    void loadProfile(fbUser, currentGeneration);
   });
 
   return () => {
     disposed = true;
-    clearTimeout(startupTimeout);
+    generation += 1;
     unsubscribe();
   };
 }

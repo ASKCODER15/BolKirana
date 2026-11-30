@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { summarizeCompletedRevenue } from '../../server/revenue';
 import Constants from 'expo-constants';
 import {
   apiFetch,
@@ -58,6 +59,8 @@ interface BolKiranaContextValue {
   authReady: boolean;
   authUser: MobileAuthProfile | null;
   authRoleError: string;
+  authProfileError: string;
+  retryAuthProfile: () => void;
   setAuthUser: (u: MobileAuthProfile | null) => void;
   signOut: () => Promise<void>;
   apiUrl: string;
@@ -104,6 +107,8 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(!isMobileFirebaseReady);
   const [authUser, setAuthUser] = useState<MobileAuthProfile | null>(null);
   const [authRoleError, setAuthRoleError] = useState('');
+  const [authProfileError, setAuthProfileError] = useState('');
+  const [authProfileRetry, setAuthProfileRetry] = useState<() => void>(() => () => {});
   const [apiUrl, setApiUrlState] = useState(() => {
     if (APP_BACKEND_MODE === 'firebase') return '';
     return loadSavedServerUrl() || (extra.apiUrl ? normalizeServerUrl(extra.apiUrl) : '') || getDefaultApiBaseUrl();
@@ -124,10 +129,12 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
       setAuthReady(true);
       return;
     }
-    return subscribeMobileAuth(APP_DEFAULT_ROLE, ({ ready, user, roleError }) => {
+    return subscribeMobileAuth(APP_DEFAULT_ROLE, ({ ready, user, roleError, profileError, retryProfile }) => {
       setAuthReady(ready);
       setAuthUser(user);
       setAuthRoleError(roleError);
+      setAuthProfileError(profileError || '');
+      setAuthProfileRetry(() => retryProfile || (() => {}));
       if (user) {
         setCustomer({
           id: user.uid,
@@ -244,17 +251,13 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
     const custMap = new Map<string, ShopCustomerSummary>();
     let todayGrossSalesPaise = 0;
     let todayOrdersCount = 0;
-    let monthlyGrossSalesPaise = 0;
+    const revenue = summarizeCompletedRevenue(firebaseOrders, monthPrefix);
 
     for (const o of firebaseOrders) {
       statusCounts[o.status] = (statusCounts[o.status] ?? 0) + 1;
-      const active = !['CANCELLED', 'REJECTED'].includes(o.status);
-      if (active) {
-        if (o.created_at.startsWith(todayPrefix)) {
-          todayGrossSalesPaise += o.total_paise;
-          todayOrdersCount += 1;
-        }
-        if (o.created_at.startsWith(monthPrefix)) monthlyGrossSalesPaise += o.total_paise;
+      if (o.created_at.startsWith(todayPrefix)) todayOrdersCount += 1;
+      if (o.status === 'COMPLETED') {
+        if (o.created_at.startsWith(todayPrefix)) todayGrossSalesPaise += o.total_paise;
         for (const it of o.items) {
           const cur = topMap.get(it.product_name_snapshot) ?? {
             name: it.product_name_snapshot,
@@ -278,7 +281,7 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
       };
       cc.order_count += 1;
       if (o.created_at > cc.last_order_at) cc.last_order_at = o.created_at;
-      if (o.status === 'COMPLETED' || o.payment_status === 'VERIFIED_PAID') {
+      if (o.status === 'COMPLETED') {
         cc.completed_total_paise += o.total_paise;
       }
       custMap.set(cid, cc);
@@ -298,10 +301,15 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
     setShopInsights({
       todayGrossSalesPaise,
       todayOrdersCount,
-      monthlyGrossSalesPaise,
+      monthlyGrossSalesPaise: revenue.gross,
+      paidCompletedSalesPaise: revenue.verifiedPaid,
+      pendingVerificationSalesPaise: revenue.pendingVerification,
+      unpaidCompletedSalesPaise: revenue.unpaid,
+      refundedCompletedSalesPaise: revenue.refunded,
+      unclassifiedCompletedSalesPaise: revenue.unclassified,
       recordedOutflowPaise: 0,
       grossSalesDisclaimer:
-        'Live Firestore gross order totals from your store. Outflow/expenses are tracked separately.',
+        'Gross sales count completed order value before refunds. Verified paid totals include only shopkeeper-confirmed payments; gross sales are not profit.',
       statusCounts,
       topProducts: Array.from(topMap.values()).sort((a, b) => b.revenuePaise - a.revenuePaise),
       lowStockProducts,
@@ -438,6 +446,8 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
         authReady,
         authUser,
         authRoleError,
+      authProfileError,
+      retryAuthProfile: authProfileRetry,
         setAuthUser,
         signOut,
         apiUrl,

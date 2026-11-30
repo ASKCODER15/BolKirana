@@ -7,6 +7,8 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createDatabase } from './db.js';
 import { createApp } from './index.js';
+import { addRevenueBucket, summarizeCompletedRevenue } from './revenue.js';
+import { withExponentialRetry } from '../src/utils/retry.js';
 
 let server: http.Server;
 let baseUrl: string;
@@ -28,6 +30,67 @@ async function req(
 }
 
 describe('BolKirana Backend & Business Logic Acceptance Suite', () => {
+  it('classifies every completed gross payment status into a reconcilable bucket', () => {
+    const totals = { verifiedPaid: 0, pendingVerification: 0, unpaid: 0, refunded: 0, unclassified: 0 };
+    addRevenueBucket(totals, 'VERIFIED_PAID', 1000);
+    addRevenueBucket(totals, 'PENDING_VERIFICATION', 2000);
+    addRevenueBucket(totals, 'UNPAID', 3000);
+    addRevenueBucket(totals, 'Cash on Delivery (Demo)', 4000);
+    addRevenueBucket(totals, 'REFUNDED', 5000);
+    addRevenueBucket(totals, 'LEGACY_UNKNOWN', 6000);
+    assert.deepEqual(totals, {
+      verifiedPaid: 1000,
+      pendingVerification: 2000,
+      unpaid: 7000,
+      refunded: 5000,
+      unclassified: 6000,
+    });
+    assert.equal(Object.values(totals).reduce((sum, amount) => sum + amount, 0), 21000);
+  });
+
+  it('revenue summary excludes cancelled, rejected and out-of-month orders', () => {
+    const summary = summarizeCompletedRevenue([
+      { status: 'COMPLETED', created_at: '2026-12-01', total_paise: 100, payment_status: 'PENDING_VERIFICATION' },
+      { status: 'COMPLETED', createdAt: '2026-12-02', totalPaise: 200, paymentStatus: 'REFUNDED' },
+      { status: 'CANCELLED', created_at: '2026-12-03', total_paise: 300, payment_status: 'VERIFIED_PAID' },
+      { status: 'REJECTED', created_at: '2026-12-03', total_paise: 400, payment_status: 'UNPAID' },
+      { status: 'COMPLETED', created_at: '2026-11-30', total_paise: 500, payment_status: 'VERIFIED_PAID' },
+    ], '2026-12');
+    assert.deepEqual(summary, {
+      gross: 300, verifiedPaid: 0, pendingVerification: 100, unpaid: 0,
+      refunded: 200, unclassified: 0,
+    });
+    assert.equal(summary.verifiedPaid + summary.pendingVerification + summary.unpaid + summary.refunded + summary.unclassified, summary.gross);
+  });
+
+  it('retries profile reads a bounded number of times and cancels stale retries', async () => {
+    let calls = 0;
+    const recovered = await withExponentialRetry(async () => {
+      calls += 1;
+      if (calls < 3) throw new Error('temporary Firestore failure');
+      return 'profile';
+    }, { maxRetries: 2, baseDelayMs: 0 });
+    assert.equal(recovered, 'profile');
+    assert.equal(calls, 3);
+
+    calls = 0;
+    await assert.rejects(withExponentialRetry(async () => {
+      calls += 1;
+      throw new Error('offline');
+    }, { maxRetries: 2, baseDelayMs: 0 }));
+    assert.equal(calls, 3);
+
+    const controller = new AbortController();
+    calls = 0;
+    const pending = withExponentialRetry(async () => {
+      calls += 1;
+      throw new Error('offline');
+    }, { maxRetries: 3, baseDelayMs: 1000, signal: controller.signal });
+    setTimeout(() => controller.abort(), 0);
+    await assert.rejects(pending);
+    assert.equal(calls, 1);
+  });
+
   before(async () => {
     const db = createDatabase(':memory:');
     const app = createApp(db);
@@ -240,6 +303,47 @@ describe('BolKirana Backend & Business Logic Acceptance Suite', () => {
     // Shopkeeper cannot manage another shop
     const forbiddenShop = await req('/api/shops/store_gupta/orders', { role: 'SHOPKEEPER' });
     assert.equal(forbiddenShop.status, 403);
+  });
+
+  it('reports completed gross value separately from verified and demo payments', async () => {
+    const before = await req('/api/shops/store_sharma/insights', { role: 'SHOPKEEPER' });
+    const created = await req('/api/orders', {
+      method: 'POST',
+      role: 'CUSTOMER',
+      body: {
+        shopId: 'store_sharma',
+        items: [{ productId: 'p_rice', quantity: 1 }],
+        idempotencyKey: 'revenue_status_classification',
+      },
+    });
+    assert.equal(created.status, 201);
+    const orderId = created.json.order.id as string;
+    const orderTotal = created.json.order.total_paise as number;
+
+    for (const status of ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED']) {
+      const update = await req(`/api/orders/${orderId}/status`, {
+        method: 'PATCH',
+        role: 'SHOPKEEPER',
+        body: { status },
+      });
+      assert.equal(update.status, 200);
+    }
+
+    const unpaid = await req('/api/shops/store_sharma/insights', { role: 'SHOPKEEPER' });
+    assert.equal(unpaid.json.monthlyGrossSalesPaise, before.json.monthlyGrossSalesPaise + orderTotal);
+    assert.equal(unpaid.json.unpaidCompletedSalesPaise, before.json.unpaidCompletedSalesPaise + orderTotal);
+    assert.equal(unpaid.json.paidCompletedSalesPaise, before.json.paidCompletedSalesPaise);
+
+    const demoPayment = await req(`/api/orders/${orderId}/payment-status`, {
+      method: 'POST',
+      role: 'SHOPKEEPER',
+      body: { paymentStatus: 'Paid via UPI (Demo)' },
+    });
+    assert.equal(demoPayment.status, 200);
+    const afterDemo = await req('/api/shops/store_sharma/insights', { role: 'SHOPKEEPER' });
+    assert.equal(afterDemo.json.monthlyGrossSalesPaise, unpaid.json.monthlyGrossSalesPaise);
+    assert.equal(afterDemo.json.paidCompletedSalesPaise, unpaid.json.paidCompletedSalesPaise);
+    assert.equal(afterDemo.json.unpaidCompletedSalesPaise, unpaid.json.unpaidCompletedSalesPaise - orderTotal);
   });
 
   it('24. Marathi voice ordering, shopkeeper voice order commands, Udhaar Khata ledger & SQLite file restart persistence', async () => {

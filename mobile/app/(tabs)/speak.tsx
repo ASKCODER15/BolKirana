@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
-import { ScrollView, View, Text, TextInput, Pressable, Alert, StyleSheet } from 'react-native';
+import { useState, useEffect, useRef } from 'react';
+import { ScrollView, View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { TextInput } from '../../src/components/TextInput';
 import * as Speech from 'expo-speech';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { Mic, MicOff, Volume2, Check, X, Sparkles, Plus, Minus, Trash2 } from 'lucide-react-native';
@@ -7,6 +8,7 @@ import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type FulfillmentType, type Order } from '../../src/api';
 import {
   createMobileFirebaseOrder,
+  makeMobileCheckoutKey,
   matchMobileVoiceTranscript,
   updateMobileFirebaseProduct,
   type MobileFirebaseOrder,
@@ -71,6 +73,7 @@ interface ShopkeeperProposal {
 }
 
 export default function SpeakOrOrdersInboxScreen() {
+  const checkoutKeyRef = useRef(makeMobileCheckoutKey('mob_voice'));
   const {
     firebaseReady,
     authUser,
@@ -431,7 +434,14 @@ export default function SpeakOrOrdersInboxScreen() {
         <Text style={styles.sectionTitle}>Incoming Orders ({filteredOrders.length})</Text>
         {filteredOrders.map((ord) => {
           const next = nextStatusFor(ord);
-          const isPaid = ord.payment_status.toLowerCase().includes('paid');
+          const paymentStatus = ord.payment_status.trim().toLowerCase();
+          const isPaid = [
+            'verified_paid',
+            'upi marked paid (demo)',
+            'cash paid (demo)',
+            'paid via upi (demo)',
+            'paid via cash (demo)',
+          ].includes(paymentStatus);
           return (
             <View key={ord.id} style={styles.card}>
               <View style={styles.rowBetween}>
@@ -471,7 +481,7 @@ export default function SpeakOrOrdersInboxScreen() {
                     )}
                     {!isPaid && ord.status !== 'REJECTED' && ord.status !== 'CANCELLED' && (
                       <Pressable style={styles.outlineBtn} onPress={() => void markPaid(ord.id)}>
-                        <Text style={styles.outlineText}>Mark paid</Text>
+                        <Text style={styles.outlineText}>Mark paid (Demo)</Text>
                       </Pressable>
                     )}
                     {ord.status === 'PENDING' && (
@@ -602,8 +612,9 @@ export default function SpeakOrOrdersInboxScreen() {
           paymentMethod: fbPayMethod,
           deliveryAddress: customer?.delivery_address || authUser.deliveryAddress || 'Neighbourhood Pickup',
           customerNote: transcript.trim() ? `Voice: ${transcript.trim()}` : 'Voice Order',
-          idempotencyKey: `mob_voice_${Date.now()}`,
+          idempotencyKey: checkoutKeyRef.current,
         });
+        checkoutKeyRef.current = makeMobileCheckoutKey('mob_voice');
         setCartItems([]);
         setTranscript('');
         Alert.alert(

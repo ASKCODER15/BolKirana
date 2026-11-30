@@ -96,6 +96,16 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function hasUserRole(role) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isAuthenticated() && exists(userPath) && get(userPath).data.role == role;
+    }
+
+    function isStoreOwnedBy(storeId, ownerId) {
+      let storePath = /databases/$(database)/documents/stores/$(storeId);
+      return exists(storePath) && get(storePath).data.ownerId == ownerId;
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
@@ -156,6 +166,26 @@ service cloud.firestore {
 
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function paymentAfterMatchesOrder(orderId, orderData) {
+      let paymentPath = /databases/$(database)/documents/payments/$(orderId);
+      return existsAfter(paymentPath) &&
+        getAfter(paymentPath).data.orderId == orderId &&
+        getAfter(paymentPath).data.customerId == orderData.customerId &&
+        getAfter(paymentPath).data.storeId == orderData.storeId &&
+        getAfter(paymentPath).data.storeOwnerId == orderData.storeOwnerId &&
+        getAfter(paymentPath).data.paymentStatus == orderData.paymentStatus;
+    }
+
+    function orderAfterMatchesPayment(paymentData) {
+      let orderId = paymentData.orderId;
+      let orderPath = /databases/$(database)/documents/orders/$(orderId);
+      return existsAfter(orderPath) &&
+        getAfter(orderPath).data.customerId == paymentData.customerId &&
+        getAfter(orderPath).data.storeId == paymentData.storeId &&
+        getAfter(orderPath).data.storeOwnerId == paymentData.storeOwnerId &&
+        getAfter(orderPath).data.paymentStatus == paymentData.paymentStatus;
     }
 
     function isParticipant(data) {
@@ -321,7 +351,7 @@ service cloud.firestore {
 
       let validPaymentChange =
         (nextPay == prevPay) ||
-        (nextPay in ['VERIFIED_PAID', 'REFUNDED']);
+        (prevPay == 'VERIFIED_PAID' && nextPay == 'REFUNDED');
 
       let validStatusChange =
         (nextStatus == prevStatus) ||
@@ -332,9 +362,7 @@ service cloud.firestore {
         (prevStatus == 'PREPARING' &&
           nextStatus in ['READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'CANCELLED']) ||
         (prevStatus == 'READY_FOR_PICKUP' &&
-          nextStatus in ['OUT_FOR_DELIVERY', 'COMPLETED']) ||
-        (prevStatus == 'OUT_FOR_DELIVERY' &&
-          nextStatus == 'COMPLETED');
+          nextStatus == 'OUT_FOR_DELIVERY');
 
       return resource.data.storeOwnerId == request.auth.uid &&
         validPaymentChange &&
@@ -437,17 +465,13 @@ service cloud.firestore {
 
       let revisionWhileUnpaid =
         prevPay == 'UNPAID' && nextPay == 'UNPAID';
-      let verifyPaid =
-        nextPay == 'VERIFIED_PAID' &&
-        'verifiedBy' in request.resource.data &&
-        request.resource.data.verifiedBy == request.auth.uid &&
-        amountUnchanged;
       let markRefunded =
+        prevPay == 'VERIFIED_PAID' &&
         nextPay == 'REFUNDED' &&
         amountUnchanged;
 
       return resource.data.storeOwnerId == request.auth.uid &&
-        (revisionWhileUnpaid || verifyPaid || markRefunded);
+        (revisionWhileUnpaid || markRefunded);
     }
 
     function isValidNotification(data) {
@@ -536,14 +560,18 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow read: if isParticipant(resource.data);
       allow create: if isAuthenticated() &&
+        hasUserRole('CUSTOMER') &&
         request.resource.data.customerId == request.auth.uid &&
+        isStoreOwnedBy(request.resource.data.storeId, request.resource.data.storeOwnerId) &&
         request.resource.data.status == 'PENDING_STORE_REVIEW' &&
         request.resource.data.paymentStatus == 'UNPAID' &&
-        isValidOrder(request.resource.data);
+        isValidOrder(request.resource.data) &&
+        paymentAfterMatchesOrder(orderId, request.resource.data);
       allow update: if isAuthenticated() &&
         areImmutableFieldsUnchanged(['customerId', 'storeId', 'storeOwnerId']) &&
         isImmutableIfPresent('createdAt') &&
         isValidOrder(request.resource.data) &&
+        paymentAfterMatchesOrder(orderId, request.resource.data) &&
         (isValidCustomerOrderUpdate() || isValidShopkeeperOrderUpdate());
       allow delete: if false;
     }
@@ -580,13 +608,17 @@ service cloud.firestore {
     match /payments/{paymentId} {
       allow read: if isParticipant(resource.data);
       allow create: if isAuthenticated() &&
+        paymentId == request.resource.data.orderId &&
         request.resource.data.customerId == request.auth.uid &&
         request.resource.data.paymentStatus == 'UNPAID' &&
-        isValidPayment(request.resource.data);
+        isValidPayment(request.resource.data) &&
+        orderAfterMatchesPayment(request.resource.data);
       allow update: if isAuthenticated() &&
+        paymentId == request.resource.data.orderId &&
         areImmutableFieldsUnchanged(['orderId', 'customerId', 'storeId', 'storeOwnerId']) &&
         isImmutableIfPresent('createdAt') &&
         isValidPayment(request.resource.data) &&
+        orderAfterMatchesPayment(request.resource.data) &&
         (isValidCustomerPaymentUpdate() || isValidShopkeeperPaymentUpdate());
       allow delete: if false;
     }

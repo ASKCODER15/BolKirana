@@ -2,6 +2,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
+import { connectFunctionsEmulator, getFunctions, type Functions } from 'firebase/functions';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAPL9JGsJWmJcLlqW0v_hq-eBgfCvL11Jg',
@@ -19,6 +20,8 @@ export const isFirebaseConfigured = Boolean(
 let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
+let functionsInstance: Functions | null = null;
+let functionsEmulatorConnected = false;
 
 export function getFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured) return null;
@@ -40,4 +43,16 @@ export function getFirebaseDb(): Firestore | null {
   if (!app) return null;
   if (!dbInstance) dbInstance = getFirestore(app);
   return dbInstance;
+}
+
+export function getFirebaseFunctions(): Functions | null {
+  const app = getFirebaseApp();
+  if (!app) return null;
+  if (!functionsInstance) functionsInstance = getFunctions(app, 'us-central1');
+  const emulatorHost = import.meta.env.VITE_FIREBASE_FUNCTIONS_EMULATOR_HOST;
+  if (import.meta.env.DEV && emulatorHost && !functionsEmulatorConnected) {
+    connectFunctionsEmulator(functionsInstance, emulatorHost, 5001);
+    functionsEmulatorConnected = true;
+  }
+  return functionsInstance;
 }

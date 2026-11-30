@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, TextInput, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { TextInput } from './TextInput';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Speech from 'expo-speech';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
@@ -8,6 +9,7 @@ import { useBolKirana } from '../store';
 import { apiFetch, formatPaise, type Order } from '../api';
 import {
   createMobileFirebaseOrder,
+  makeMobileCheckoutKey,
   matchMobileVoiceTranscript,
   updateMobileFirebaseProduct,
 } from '../firebaseService';
@@ -35,6 +37,7 @@ const LANGS = [
 ] as const;
 
 export function MobileVoiceCapsule() {
+  const checkoutKeyRef = useRef(makeMobileCheckoutKey('mobcap'));
   const insets = useSafeAreaInsets();
   const {
     firebaseReady,
@@ -313,8 +316,9 @@ export function MobileVoiceCapsule() {
             paymentMethod: 'PAY_AT_PICKUP',
             deliveryAddress: authUser.deliveryAddress || 'Neighbourhood Pickup',
             customerNote: `Voice Capsule: ${transcript}`,
-            idempotencyKey: `mobcap_${Date.now()}`,
+            idempotencyKey: checkoutKeyRef.current,
           });
+          checkoutKeyRef.current = makeMobileCheckoutKey('mobcap');
           setSuccessMsg(`Order ${created.order_number} sent (${formatPaise(created.total_paise)})`);
           setState('SUCCESS');
           return;
@@ -441,7 +445,7 @@ export function MobileVoiceCapsule() {
               <TextInput
                 style={styles.input}
                 placeholder={role === 'SHOPKEEPER' ? 'आटा का stock 20 किलो कर दो' : '2 kilo atta, 1 kilo chini, 2 packet doodh'}
-                placeholderTextColor="rgba(255,255,255,0.5)"
+                placeholderTextColor="rgba(255,255,255,0.78)"
                 value={transcript}
                 onChangeText={setTranscript}
               />

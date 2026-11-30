@@ -662,7 +662,8 @@
 
 .field-input::placeholder,
 .field-textarea::placeholder {
-  color: var(--color-ink-subtle);
+  color: var(--color-input-placeholder);
+  opacity: 1;
 }
 
 .field-label {
@@ -2784,7 +2785,8 @@
 }
 
 .vc-input::placeholder {
-  color: rgba(255, 255, 255, 0.56);
+  color: rgba(255, 255, 255, 0.78);
+  opacity: 1;
 }
 
 .vc-go-btn {

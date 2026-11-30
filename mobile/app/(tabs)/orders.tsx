@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ScrollView, View, Text, TextInput, Pressable, Modal, Alert, StyleSheet } from 'react-native';
+import { ScrollView, View, Text, Pressable, Modal, Alert, StyleSheet } from 'react-native';
+import { TextInput } from '../../src/components/TextInput';
 import { Plus, Minus, ReceiptText, X, Pencil, Search } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type Order, type Product } from '../../src/api';

@@ -5,6 +5,7 @@ export const COLORS = {
   well: '#F2ECE1',
   ink: '#1C1915',
   inkMuted: '#564E45',
+  inputPlaceholder: '#564E45',
   border: '#E4DACB',
   customer: '#C84312',
   customerSoft: '#FEF5E3',

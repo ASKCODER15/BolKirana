@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react';
-import { ScrollView, View, Text, TextInput, Pressable, Alert, StyleSheet } from 'react-native';
+import { useState, useEffect, useRef } from 'react';
+import { ScrollView, View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { TextInput } from '../../src/components/TextInput';
 import { Sparkles, Zap, CheckCircle2, Globe, Bell, LogOut, ShieldCheck } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type Order } from '../../src/api';
 import {
   createMobileFirebaseOrder,
+  makeMobileCheckoutKey,
   updateMobileStoreProfile,
   updateMobileUserProfile,
 } from '../../src/firebaseService';
@@ -24,6 +26,7 @@ const LANGUAGES = [
 ] as const;
 
 export default function ProfileOrOpsScreen() {
+  const checkoutKeyRef = useRef(makeMobileCheckoutKey('mob_auto'));
   const {
     firebaseReady,
     authUser,
@@ -288,8 +291,9 @@ export default function ProfileOrOpsScreen() {
           paymentMethod: 'PAY_AT_PICKUP',
           deliveryAddress: addrDraft.trim() || authUser.deliveryAddress || 'Neighbourhood Pickup',
           customerNote: `Auto-Order: ${autoPlan.goalSummary}`,
-          idempotencyKey: `mob_auto_${Date.now()}`,
+          idempotencyKey: checkoutKeyRef.current,
         });
+        checkoutKeyRef.current = makeMobileCheckoutKey('mob_auto');
         Alert.alert(
           'Auto-Order Sent for Store Review!',
           `Order ${created.order_number} submitted (${formatPaise(created.total_paise)}).`
