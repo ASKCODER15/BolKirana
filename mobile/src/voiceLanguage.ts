@@ -24,6 +24,14 @@ const NUMBER_WORDS: Array<[string, number]> = [
   ['दहा', 10], ['दस', 10], ['daha', 10], ['das', 10], ['ten', 10],
 ];
 
+const GENERIC_PRODUCT_TERMS = new Set([
+  'packet', 'packets', 'pack', 'pcs', 'pc', 'piece', 'pieces', 'bottle', 'jar',
+  'kg', 'kilo', 'kilos', 'kilogram', 'kilograms', 'g', 'gm', 'gram', 'grams',
+  'ml', 'l', 'litre', 'litres', 'liter', 'liters', 'box', 'boxes', 'bag',
+  'bags', 'pouch', 'pouches', 'unit', 'units', 'dozen', 'किलो', 'किलोग्राम',
+  'ग्राम', 'लीटर', 'पैकेट', 'पैक', 'बोतल', 'डिब्बा', 'डब्बा',
+]);
+
 const SYNONYM_GROUPS: string[][] = [
   ['sugar', 'chini', 'cheeni', 'चीनी', 'शक्कर', 'sakhar', 'साखर', 'சர்க்கரை', 'sarkkarai', 'చక్కెర', 'chakkera', 'ಸಕ್ಕರೆ', 'sakkare', 'പഞ്ചസാര', 'panchasara'],
   ['rice', 'basmati', 'chawal', 'चावल', 'tandul', 'तांदूळ', 'அரிசி', 'arisi', 'బియ్యం', 'biyyam', 'ಅಕ್ಕಿ', 'akki', 'അരി', 'ari'],
@@ -79,7 +87,7 @@ export function getMultilingualProductTerms(fields: string[]): string[] {
   const terms = new Set<string>();
   for (const field of fields) {
     for (const token of field.toLocaleLowerCase().split(/[,/;|\s]+/u)) {
-      if (token.length >= 2) terms.add(token);
+      if (token.length >= 2 && !GENERIC_PRODUCT_TERMS.has(token)) terms.add(token);
     }
   }
   for (const group of SYNONYM_GROUPS) {
