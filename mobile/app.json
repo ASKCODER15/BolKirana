@@ -22,8 +22,8 @@
       "bundleIdentifier": "com.askcoder15.bolkirana.customer",
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "BolKirana uses your microphone to understand spoken grocery orders in Marathi, Hindi, Hinglish, and English.",
-        "NSSpeechRecognitionUsageDescription": "BolKirana converts spoken grocery lists into store basket items."
+        "NSMicrophoneUsageDescription": "BolKirana uses the microphone to understand grocery orders and shopkeeper commands in Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam, and English.",
+        "NSSpeechRecognitionUsageDescription": "BolKirana recognizes spoken grocery lists and shopkeeper commands in supported Indian languages."
       }
     },
     "plugins": [
@@ -31,7 +31,7 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Allow BolKirana to use the microphone for voice grocery ordering.",
+          "microphonePermission": "Allow BolKirana to use the microphone for voice grocery ordering and shopkeeper operations.",
           "speechRecognitionPermission": "Allow BolKirana to recognize Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam, and English speech."
         }
       ]
