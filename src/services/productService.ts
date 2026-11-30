@@ -725,6 +725,17 @@ export async function submitCustomerOrder(
   if (isFirebaseConfigured) {
     const db = getFirebaseDb()!;
     const nowIso = new Date().toISOString();
+    const orderId = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `ord_${Date.now()}`;
+
+    // A retry after a successful submit returns the original order, even if stock changed.
+    const existingOrder = await getDoc(doc(db, 'orders', orderId));
+    if (existingOrder.exists()) {
+      const prior = existingOrder.data();
+      if (prior.customerId !== user.uid || prior.storeId !== store.id) {
+        throw new Error('This order reference already belongs to another account or store.');
+      }
+      return { id: orderId, ...prior } as LiveOrder;
+    }
 
     // Always re-read trusted product prices & stock from Firestore before saving
     const verifiedItems: LiveOrderItem[] = [];
@@ -755,7 +766,6 @@ export async function submitCustomerOrder(
     const deliveryChargePaise = params.fulfillmentType === 'DELIVERY' ? 2000 : 0;
     const totalPaise = Math.round(subtotalPaise + deliveryChargePaise);
     const orderNumber = makeOrderNumber();
-    const orderId = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `ord_${Date.now()}`;
 
     const orderDoc = {
       orderNumber,
@@ -824,7 +834,20 @@ export async function submitCustomerOrder(
       read: false,
       createdAt: nowIso,
     });
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (error) {
+      // Two quick taps can race past the first existence check. If the other request
+      // won with this same idempotency key, return its saved order instead of duplicating it.
+      const racedOrder = await getDoc(doc(db, 'orders', orderId));
+      if (racedOrder.exists()) {
+        const prior = racedOrder.data();
+        if (prior.customerId === user.uid && prior.storeId === store.id) {
+          return { id: orderId, ...prior } as LiveOrder;
+        }
+      }
+      throw error;
+    }
 
     return { id: orderId, ...orderDoc };
   }
