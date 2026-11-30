@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Store,
   User,
@@ -86,6 +86,27 @@ function statusLabel(status: string): string {
   return status.replace(/_/g, ' ');
 }
 
+function canCustomerReportUpi(order: Pick<LiveOrder, 'status' | 'paymentMethod'>): boolean {
+  return order.paymentMethod === 'UPI' &&
+    ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'COMPLETED'].includes(order.status);
+}
+
+function canShopkeeperVerifyPayment(order: Pick<LiveOrder, 'status' | 'paymentMethod'>): boolean {
+  if (order.paymentMethod === 'UPI') return canCustomerReportUpi(order);
+  if (order.paymentMethod === 'PAY_AT_PICKUP') return ['READY_FOR_PICKUP', 'COMPLETED'].includes(order.status);
+  return order.paymentMethod === 'CASH_ON_DELIVERY' && order.status === 'COMPLETED';
+}
+
+function paymentActionHint(order: Pick<LiveOrder, 'status' | 'paymentMethod'>): string {
+  if (order.paymentMethod === 'UDHAAR') return 'Udhaar is store credit; do not mark it as collected here.';
+  if (['PENDING_STORE_REVIEW', 'PROPOSAL_SENT', 'AWAITING_CUSTOMER_CONFIRMATION'].includes(order.status)) {
+    return 'Payment can be reported or verified after the customer accepts the final receipt.';
+  }
+  if (order.paymentMethod === 'CASH_ON_DELIVERY') return 'Mark cash collected after delivery is complete.';
+  if (order.paymentMethod === 'PAY_AT_PICKUP') return 'Mark cash collected when the customer picks up the order.';
+  return '';
+}
+
 function statusBadgeClass(status: string): string {
   if (status === 'COMPLETED' || status === 'CONFIRMED' || status === 'VERIFIED_PAID') return 'status-tag status-ready';
   if (status === 'REJECTED' || status === 'CANCELLED') return 'status-tag status-cancelled';
@@ -123,6 +144,9 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   const [selectedStoreId, setSelectedStoreId] = useState('');
   const [products, setProducts] = useState<LiveProduct[]>([]);
   const [orders, setOrders] = useState<LiveOrder[]>([]);
+  const [productsLoaded, setProductsLoaded] = useState(false);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
+  const [dashboardDataError, setDashboardDataError] = useState('');
   const [notifications, setNotifications] = useState<LiveNotification[]>([]);
   const [showNotifs, setShowNotifs] = useState(false);
   const [toast, setToast] = useState('');
@@ -140,6 +164,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   const [listening, setListening] = useState(false);
   const [unmatchedVoice, setUnmatchedVoice] = useState<string[]>([]);
   const [submittingOrder, setSubmittingOrder] = useState(false);
+  const checkoutAttemptRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   // Shopkeeper UI state
   const [shopTab, setShopTab] = useState<'dashboard' | 'orders' | 'inventory' | 'payments'>('dashboard');
@@ -162,7 +187,6 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   }>({ receipts: [], payment: null, events: [], responses: [] });
   const [proposalDraftItems, setProposalDraftItems] = useState<LiveOrderItem[]>([]);
   const [proposalNote, setProposalNote] = useState('');
-  const [proposalDeliveryInr, setProposalDeliveryInr] = useState('0');
   const [rejectReason, setRejectReason] = useState('');
   const [customerReplyNote, setCustomerReplyNote] = useState('');
   const [upiRefInput, setUpiRefInput] = useState('');
@@ -208,7 +232,11 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   // Subscribe products for active store
   useEffect(() => {
     if (!effectiveStoreId) return;
-    return subscribeStoreProducts(effectiveStoreId, setProducts);
+    setProductsLoaded(false);
+    return subscribeStoreProducts(effectiveStoreId, (list) => { setProducts(list); setProductsLoaded(true); setDashboardDataError(''); }, (error) => {
+      setDashboardDataError(error.message || 'Store products could not be loaded.');
+      setProductsLoaded(false);
+    });
   }, [effectiveStoreId]);
 
   // Subscribe real-time orders & notifications for signed-in user
@@ -216,9 +244,14 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
     if (!user) {
       setOrders([]);
       setNotifications([]);
+      setOrdersLoaded(false);
       return;
     }
-    const u1 = subscribeUserOrders(user, setOrders);
+    setOrdersLoaded(false);
+    const u1 = subscribeUserOrders(user, (list) => { setOrders(list); setOrdersLoaded(true); setDashboardDataError(''); }, (error) => {
+      setDashboardDataError(error.message || 'Orders could not be loaded.');
+      setOrdersLoaded(false);
+    });
     const u2 = subscribeNotifications(user, setNotifications);
     return () => {
       u1();
@@ -240,7 +273,6 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   useEffect(() => {
     if (activeOrder) {
       setProposalDraftItems(activeOrder.items.map((it) => ({ ...it })));
-      setProposalDeliveryInr(String((activeOrder.deliveryChargePaise || 0) / 100));
       setProposalNote(activeOrder.proposalNote || '');
       setRejectReason('');
       setCustomerReplyNote('');
@@ -424,14 +456,34 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
     setSubmittingOrder(true);
     setErrorMsg('');
     try {
+      const fingerprint = JSON.stringify({
+        uid: user.uid,
+        storeId: store.id,
+        fulfillment,
+        paymentMethod,
+        address: orderAddress.trim(),
+        items: cart.map(({ product, quantity }) => [product.id, quantity]).sort(([a], [b]) => String(a).localeCompare(String(b))),
+      });
+      let attempt = checkoutAttemptRef.current?.fingerprint === fingerprint ? checkoutAttemptRef.current : null;
+      if (!attempt && typeof window !== 'undefined') {
+        try {
+          const saved = JSON.parse(window.localStorage.getItem('bolkirana-checkout-attempt') || 'null') as { fingerprint?: string; key?: string } | null;
+          if (saved?.fingerprint === fingerprint && saved.key) attempt = { fingerprint, key: saved.key };
+        } catch { /* Start a fresh attempt when local attempt data is unreadable. */ }
+      }
+      if (!attempt) attempt = { fingerprint, key: `web_${crypto.randomUUID()}` };
+      checkoutAttemptRef.current = attempt;
+      try { window.localStorage.setItem('bolkirana-checkout-attempt', JSON.stringify(attempt)); } catch { /* In-memory idempotency remains active. */ }
       const created = await submitCustomerOrder(user, store, {
         items: cart,
         fulfillmentType: fulfillment,
         paymentMethod,
         deliveryAddress: orderAddress.trim(),
         customerNote: orderNote.trim(),
-        idempotencyKey: `ord_${user.uid.slice(0, 6)}_${Date.now()}`,
+        idempotencyKey: attempt.key,
       });
+      checkoutAttemptRef.current = null;
+      try { window.localStorage.removeItem('bolkirana-checkout-attempt'); } catch { /* no-op */ }
       setCart([]);
       setOrderNote('');
       setCustTab('orders');
@@ -886,6 +938,13 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
 
   const shopRevenue = summarizeCompletedRevenue(orders, new Date().toISOString().slice(0, 7));
   const shopVerifiedSalesPaise = shopRevenue.verifiedPaid;
+  const shopReviewOrders = orders.filter((order) => order.status === 'PENDING_STORE_REVIEW');
+  const shopActiveOrders = orders.filter((order) => ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'].includes(order.status));
+  const shopCompletedOrders = orders.filter((order) => order.status === 'COMPLETED');
+  const pendingPaymentVerification = orders.filter((order) => order.paymentStatus === 'PENDING_VERIFICATION');
+  const lowStockProducts = products.filter((product) => Math.max(0, product.stockQuantity - product.reservedQuantity) <= product.lowStockThreshold);
+  const recentOrders = orders.slice(0, 5);
+  const dashboardLoading = !ordersLoaded || !productsLoaded;
 
   return (
     <div className="prod-shell">
@@ -1369,7 +1428,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                             {statusLabel(auditBundle.payment?.paymentStatus || activeOrder.paymentStatus)}
                           </span>
                         </div>
-                        {activeOrder.paymentMethod === 'UPI' && (auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) === 'UNPAID' && (
+                        {activeOrder.paymentMethod === 'UPI' && (auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) === 'UNPAID' && canCustomerReportUpi(activeOrder) && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
                             <div className="prod-sub">
                               Pay <strong>{formatPaise(activeOrder.totalPaise)}</strong> to store UPI ID:{' '}
@@ -1400,6 +1459,9 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                               I Have Sent UPI (Request Shopkeeper Verification)
                             </button>
                           </div>
+                        )}
+                        {activeOrder.paymentMethod === 'UPI' && (auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) === 'UNPAID' && !canCustomerReportUpi(activeOrder) && (
+                          <p className="prod-sub" style={{ marginTop: 6 }}>Wait for the store receipt, then accept the final total before sending UPI.</p>
                         )}
                         {(auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) === 'PENDING_VERIFICATION' && (
                           <p className="prod-sub" style={{ marginTop: 6 }}>
@@ -1452,30 +1514,89 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
             </nav>
 
             {shopTab === 'dashboard' && (
-              <div className="prod-kpi-grid">
-                <div className="prod-card">
-                  <span className="prod-sub">Pending Store Review</span>
-                  <strong className="prod-kpi-val">
-                    {orders.filter((o) => o.status === 'PENDING_STORE_REVIEW').length}
-                  </strong>
+              <section className="prod-dashboard" aria-label="Shopkeeper business overview">
+                <div className="prod-dashboard-heading">
+                  <div>
+                    <span className="prod-eyebrow">STORE OVERVIEW</span>
+                    <h2>{myStore?.name || 'Your store'} at a glance</h2>
+                    <p className="prod-sub">Live orders, stock and payment activity from this store.</p>
+                  </div>
+                  <div className="prod-dashboard-actions">
+                    <button type="button" className="btn-shop btn-compact" onClick={() => setShopTab('orders')}>Review orders</button>
+                    <button type="button" className="btn-secondary btn-compact" onClick={() => setShopTab('inventory')}>Manage stock</button>
+                  </div>
                 </div>
-                <div className="prod-card">
-                  <span className="prod-sub">Confirmed &amp; Packing</span>
-                  <strong className="prod-kpi-val">
-                    {orders.filter((o) => ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'].includes(o.status)).length}
-                  </strong>
+                {dashboardDataError && (
+                  <div className="prod-error" role="alert">
+                    <span>{dashboardDataError}</span>
+                    <button type="button" className="btn-secondary btn-compact" onClick={() => window.location.reload()}>Retry</button>
+                  </div>
+                )}
+                <div className="prod-kpi-grid prod-kpi-grid-wide" aria-busy={dashboardLoading}>
+                  {[
+                    { label: 'Needs store review', value: String(shopReviewOrders.length), hint: 'Orders waiting for a receipt', tab: 'orders' as const },
+                    { label: 'In preparation', value: String(shopActiveOrders.length), hint: 'Confirmed or being fulfilled', tab: 'orders' as const },
+                    { label: 'Completed orders', value: String(shopCompletedOrders.length), hint: 'All completed orders', tab: 'orders' as const },
+                    { label: 'Verified paid · this month', value: formatPaise(shopVerifiedSalesPaise), hint: 'Only shopkeeper verified payments', tab: 'payments' as const },
+                    { label: 'Payment checks pending', value: String(pendingPaymentVerification.length), hint: 'UPI reports to review', tab: 'payments' as const },
+                    { label: 'Low available stock', value: String(lowStockProducts.length), hint: 'After subtracting reserved stock', tab: 'inventory' as const },
+                  ].map((metric) => (
+                    <button key={metric.label} type="button" className="prod-card prod-dashboard-metric" onClick={() => setShopTab(metric.tab)} disabled={dashboardLoading}>
+                      <span className="prod-sub">{metric.label}</span>
+                      <strong className="prod-kpi-val">{dashboardLoading ? '—' : metric.value}</strong>
+                      <span className="prod-sub prod-metric-hint">{dashboardLoading ? 'Loading store data…' : metric.hint}</span>
+                    </button>
+                  ))}
                 </div>
-                <div className="prod-card">
-                  <span className="prod-sub">Verified Paid Revenue</span>
-                  <strong className="prod-kpi-val">{formatPaise(shopVerifiedSalesPaise)}</strong>
-                </div>
-                <div className="prod-card">
-                  <span className="prod-sub">Low Stock Items</span>
-                  <strong className="prod-kpi-val">
-                    {products.filter((p) => p.stockQuantity <= p.lowStockThreshold).length}
-                  </strong>
-                </div>
-              </div>
+                {dashboardLoading ? (
+                  <div className="prod-dashboard-skeleton" aria-label="Loading store activity"><span /><span /><span /></div>
+                ) : dashboardDataError ? null : (
+                  <div className="prod-dashboard-columns">
+                    <section className="prod-card prod-dashboard-panel">
+                      <div className="prod-dashboard-panel-head">
+                        <div><h3>Incoming orders</h3><p className="prod-sub">Recent requests that may need your attention.</p></div>
+                        <button type="button" className="link-btn" onClick={() => setShopTab('orders')}>Open orders</button>
+                      </div>
+                      {recentOrders.length === 0 ? (
+                        <div className="prod-dashboard-empty"><ShoppingBag size={22} /><strong>No incoming orders yet</strong><span>Customer orders will appear here as soon as they are submitted.</span></div>
+                      ) : (
+                        <div className="prod-dashboard-order-list">
+                          {recentOrders.map((order) => (
+                            <button key={order.id} type="button" className="prod-dashboard-order" onClick={() => { setShopTab('orders'); setActiveOrderId(order.id); }}>
+                              <span><strong>{order.orderNumber} · {order.customerName || 'Customer'}</strong><small>{order.items.length} item(s) · {order.fulfillmentType.replace(/_/g, ' ')}</small></span>
+                              <span className="prod-dashboard-order-side"><b>{formatPaise(order.totalPaise)}</b><small className={statusBadgeClass(order.status)}>{statusLabel(order.status)}</small></span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                    <div className="prod-dashboard-side-stack">
+                      <section className="prod-card prod-dashboard-panel">
+                        <div className="prod-dashboard-panel-head">
+                          <div><h3>Stock to check</h3><p className="prod-sub">Available stock excludes customer reservations.</p></div>
+                          <button type="button" className="link-btn" onClick={() => setShopTab('inventory')}>Inventory</button>
+                        </div>
+                        {lowStockProducts.length === 0 ? (
+                          <div className="prod-dashboard-empty compact"><CheckCircle2 size={19} /><span>All listed products are above their low-stock thresholds.</span></div>
+                        ) : lowStockProducts.slice(0, 5).map((product) => (
+                          <button key={product.id} type="button" className="prod-stock-alert" onClick={() => setShopTab('inventory')}>
+                            <span><strong>{product.name}</strong><small>{product.category} · {product.unit}</small></span>
+                            <b>{Math.max(0, product.stockQuantity - product.reservedQuantity)} {product.unit}</b>
+                          </button>
+                        ))}
+                      </section>
+                      <section className="prod-card prod-dashboard-panel">
+                        <div className="prod-dashboard-panel-head"><div><h3>Payment activity</h3><p className="prod-sub">Revenue is counted only after shopkeeper verification.</p></div></div>
+                        {pendingPaymentVerification.length === 0 ? <div className="prod-dashboard-empty compact"><CreditCard size={19} /><span>No UPI payment checks are waiting.</span></div> : pendingPaymentVerification.slice(0, 3).map((order) => (
+                          <button key={order.id} type="button" className="prod-stock-alert" onClick={() => { setShopTab('payments'); setActiveOrderId(order.id); }}>
+                            <span><strong>{order.orderNumber}</strong><small>{order.paymentMethod.replace(/_/g, ' ')}</small></span><b>{formatPaise(order.totalPaise)}</b>
+                          </button>
+                        ))}
+                      </section>
+                    </div>
+                  </div>
+                )}
+              </section>
             )}
 
             {shopTab === 'orders' && (
@@ -1640,16 +1761,9 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                               </div>
                             );
                           })}
-                          <label className="prod-sub">
-                            Delivery Charge (₹)
-                            <input
-                              type="number"
-                              min="0"
-                              className="field-input"
-                              value={proposalDeliveryInr}
-                              onChange={(e) => setProposalDeliveryInr(e.target.value)}
-                            />
-                          </label>
+                          {activeOrder.fulfillmentType === 'DELIVERY' && (
+                            <p className="prod-sub">The delivery fee comes from this store’s settings and is calculated when you send the receipt.</p>
+                          )}
                           <input
                             className="field-input"
                             value={proposalNote}
@@ -1668,7 +1782,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                                   await shopkeeperSendProposal(user, myStore, activeOrder, {
                                     mode: 'ACCEPT_AS_REQUESTED',
                                     items: activeOrder.items,
-                                    deliveryChargePaise: Math.round((Number(proposalDeliveryInr) || 0) * 100),
+                                    deliveryChargePaise: activeOrder.deliveryChargePaise,
                                     note: proposalNote || 'All items available as requested.',
                                   });
                                   notify('Receipt sent to customer for confirmation.');
@@ -1692,7 +1806,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                                   await shopkeeperSendProposal(user, myStore, activeOrder, {
                                     mode: 'REVISE',
                                     items: proposalDraftItems,
-                                    deliveryChargePaise: Math.round((Number(proposalDeliveryInr) || 0) * 100),
+                                    deliveryChargePaise: activeOrder.deliveryChargePaise,
                                     note: proposalNote || 'Updated quantities/prices based on live stock.',
                                   });
                                   notify('Revised proposal & receipt sent to customer.');
@@ -1801,7 +1915,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                             {statusLabel(auditBundle.payment?.paymentStatus || activeOrder.paymentStatus)}
                           </span>
                         </div>
-                        {(auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) !== 'VERIFIED_PAID' && (
+                        {(auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) !== 'VERIFIED_PAID' && canShopkeeperVerifyPayment(activeOrder) && (
                           <button
                             type="button"
                             className="btn-shop"
@@ -1822,6 +1936,9 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                             <ShieldCheck size={15} />
                             {activeOrder.paymentMethod === 'UPI' ? 'Verify UPI Payment Received' : 'Mark Cash Collected'}
                           </button>
+                        )}
+                        {(auditBundle.payment?.paymentStatus || activeOrder.paymentStatus) !== 'VERIFIED_PAID' && !canShopkeeperVerifyPayment(activeOrder) && (
+                          <p className="prod-sub" style={{ marginTop: 8 }}>{paymentActionHint(activeOrder)}</p>
                         )}
                       </div>
                     </div>
@@ -1844,31 +1961,53 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                         <div>
                           <strong>{p.name}</strong> {p.localName ? <span className="prod-sub">({p.localName})</span> : null}
                           <div className="prod-sub">
-                            {formatPaise(p.pricePaise)} / {p.unit} · Stock: <strong>{p.stockQuantity} {p.unit}</strong>
+                            Price: <strong>{formatPaise(p.pricePaise)} / {p.unit}</strong>
+                          </div>
+                          <div className="prod-sub">
+                            On hand: <strong>{p.stockQuantity} {p.unit}</strong>
+                            {p.reservedQuantity > 0 && <> · Reserved: <strong>{p.reservedQuantity} {p.unit}</strong></>}
+                            {' '}· Available: <strong>{Math.max(0, p.stockQuantity - p.reservedQuantity)} {p.unit}</strong>
+                            {Math.max(0, p.stockQuantity - p.reservedQuantity) <= p.lowStockThreshold && <span className="prod-low-stock-tag">Low stock</span>}
                           </div>
                         </div>
-                        <div className="prod-top-actions">
+                        <div className="prod-inventory-adjustments">
+                          <div className="prod-inventory-adjustment-group">
+                            <span className="prod-inventory-adjustment-label">Stock</span>
+                            <div className="prod-inventory-adjustment-buttons">
                           <button
                             type="button"
                             className="btn-secondary btn-compact"
-                            onClick={() => void updateStoreProduct(p, { stockQuantity: Math.max(0, p.stockQuantity - 1) })}
+                            aria-label={`Decrease ${p.name} stock by 1 ${p.unit}`}
+                            title={`Decrease stock by 1 ${p.unit}`}
+                            onClick={() => void updateStoreProduct(p, { stockQuantity: Math.max(p.reservedQuantity, p.stockQuantity - 1) })}
                           >
                             -1
                           </button>
                           <button
                             type="button"
                             className="btn-secondary btn-compact"
+                            aria-label={`Increase ${p.name} stock by 5 ${p.unit}`}
+                            title={`Increase stock by 5 ${p.unit}`}
                             onClick={() => void updateStoreProduct(p, { stockQuantity: p.stockQuantity + 5 })}
                           >
                             +5
                           </button>
+                            </div>
+                          </div>
+                          <div className="prod-inventory-adjustment-group">
+                            <span className="prod-inventory-adjustment-label">Price</span>
+                            <div className="prod-inventory-adjustment-buttons">
                           <button
                             type="button"
                             className="btn-secondary btn-compact"
+                            aria-label={`Increase ${p.name} price by ₹2 per ${p.unit}`}
+                            title="Increase price by ₹2 per unit"
                             onClick={() => void updateStoreProduct(p, { pricePaise: p.pricePaise + 200 })}
                           >
                             +₹2
                           </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1932,10 +2071,23 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                             <button
                               type="button"
                               className="btn-shop btn-compact"
-                              onClick={() => void shopkeeperVerifyPayment(user, o).then(() => notify(`Payment verified for ${o.orderNumber}.`))}
+                              disabled={!canShopkeeperVerifyPayment(o)}
+                              onClick={async () => {
+                                try {
+                                  await shopkeeperVerifyPayment(user, o);
+                                  notify(`Payment verified for ${o.orderNumber}.`);
+                                } catch (error) {
+                                  setErrorMsg(error instanceof Error ? error.message : 'Payment could not be verified. Refresh and try again.');
+                                }
+                              }}
                             >
-                              {o.paymentMethod === 'UPI' ? 'Verify UPI' : 'Mark Cash Collected'}
+                              {o.paymentMethod === 'UDHAAR'
+                                ? 'Store credit'
+                                : canShopkeeperVerifyPayment(o)
+                                  ? o.paymentMethod === 'UPI' ? 'Verify UPI' : 'Mark Cash Collected'
+                                  : 'Not ready to collect'}
                             </button>
+                            {!canShopkeeperVerifyPayment(o) && <p className="prod-sub">{paymentActionHint(o)}</p>}
                           </div>
                         ))}
                     </div>

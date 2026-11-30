@@ -13,12 +13,30 @@ import {
 } from 'firebase/firestore';
 import { getMobileFirestore, getMobileAuth, getMobileFunctions } from './firebaseClient';
 import { httpsCallable } from 'firebase/functions';
+import { File, Paths } from 'expo-file-system';
 import { splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from './voiceLanguage';
 import type { MobileAuthProfile } from './firebaseAuth';
 import type { FulfillmentType, Order, Product, Shop, UdhaarBalance } from './api';
 
-export function makeMobileCheckoutKey(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+export function makeMobileCheckoutKey(prefix: string, fingerprint = ''): string {
+  const file = new File(Paths.document, 'bolkirana-checkout-keys.json');
+  let keys: Record<string, string> = {};
+  try { if (file.exists) keys = JSON.parse(file.textSync()) as Record<string, string>; } catch { keys = {}; }
+  const storageKey = `${prefix}:${fingerprint}`;
+  if (!keys[storageKey]) {
+    keys[storageKey] = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    try { if (!file.exists) file.create({ intermediates: true, overwrite: true }); file.write(JSON.stringify(keys)); } catch { /* Emulator/web runtime may not support document storage. */ }
+  }
+  return keys[storageKey];
+}
+
+export function rotateMobileCheckoutKey(prefix: string, fingerprint = ''): string {
+  const file = new File(Paths.document, 'bolkirana-checkout-keys.json');
+  let keys: Record<string, string> = {};
+  try { if (file.exists) keys = JSON.parse(file.textSync()) as Record<string, string>; } catch { keys = {}; }
+  delete keys[`${prefix}:${fingerprint}`];
+  try { if (!file.exists) file.create({ intermediates: true, overwrite: true }); file.write(JSON.stringify(keys)); } catch { /* Best-effort persistence; checkout still uses in-memory fallback. */ }
+  return makeMobileCheckoutKey(prefix, fingerprint);
 }
 
 export type MobilePaymentMethod = 'CASH_ON_DELIVERY' | 'PAY_AT_PICKUP' | 'UPI' | 'UDHAAR';
@@ -457,451 +475,49 @@ export function subscribeMobileUdhaar(
 export async function createMobileFirebaseOrder(
   user: MobileAuthProfile,
   store: Shop & { owner_id: string; upi_id: string },
-  params: {
-    items: Array<{ productId: string; quantity: number }>;
-    fulfillmentType: FulfillmentType;
-    paymentMethod: MobilePaymentMethod;
-    deliveryAddress: string;
-    customerNote: string;
-    idempotencyKey: string;
-  }
+  params: { items: Array<{ productId: string; quantity: number }>; fulfillmentType: FulfillmentType; paymentMethod: MobilePaymentMethod; deliveryAddress: string; customerNote: string; idempotencyKey: string }
 ): Promise<MobileFirebaseOrder> {
   const db = getMobileFirestore();
   if (!db) throw new Error('Firestore not initialized');
-  if (params.items.length === 0) throw new Error('Basket is empty');
-
-  const nowIso = new Date().toISOString();
-  const orderId = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `ord_${Date.now()}`;
-  const orderRef = doc(db, 'orders', orderId);
-
-  const readMatchingOrder = async () => {
-    const snapshot = await getDoc(orderRef);
-    if (!snapshot.exists()) return null;
-    const prior = snapshot.data();
-    const priorItems = Array.isArray(prior.items) ? prior.items as Array<Record<string, unknown>> : [];
-    const expectedItems = params.items.map(({ productId, quantity }) => `${productId}:${quantity}`).sort();
-    const actualItems = priorItems.map((item) => `${String(item.productId)}:${Number(item.quantity)}`).sort();
-    if (prior.customerId !== user.uid || prior.storeId !== store.id ||
-        prior.fulfillmentType !== params.fulfillmentType || prior.paymentMethod !== params.paymentMethod ||
-        expectedItems.length !== actualItems.length || expectedItems.some((item, index) => item !== actualItems[index])) {
-      throw new Error('This checkout attempt key is already attached to a different order. Start a new checkout.');
-    }
-    return mapOrder(snapshot.id, prior);
-  };
-
-  // A retry after success returns the saved order before stock is checked again.
-  const existingOrder = await readMatchingOrder();
-  if (existingOrder) return existingOrder;
-  const verifiedItems: Array<{
-    productId: string;
-    productNameSnapshot: string;
-    unitSnapshot: string;
-    quantity: number;
-    unitPricePaiseSnapshot: number;
-    lineTotalPaise: number;
-  }> = [];
-
-  for (const raw of params.items) {
-    if (!Number.isFinite(raw.quantity) || raw.quantity <= 0) {
-      throw new Error('Every item must have a positive quantity.');
-    }
-    const pSnap = await getDoc(doc(db, 'products', raw.productId));
-    if (!pSnap.exists()) throw new Error('One of the products is no longer available.');
-    const pd = pSnap.data();
-    if (pd.isAvailable === false) throw new Error(`${pd.name} is currently unavailable.`);
-    const avail = Math.max(0, Number(pd.stockQuantity || 0) - Number(pd.reservedQuantity || 0));
-    if (raw.quantity > avail) {
-      throw new Error(`Insufficient stock for ${pd.name}. Available: ${avail} ${pd.unit}.`);
-    }
-    const unitPricePaise = Math.round(Number(pd.pricePaise));
-    verifiedItems.push({
-      productId: pSnap.id,
-      productNameSnapshot: String(pd.name),
-      unitSnapshot: String(pd.unit),
-      quantity: raw.quantity,
-      unitPricePaiseSnapshot: unitPricePaise,
-      lineTotalPaise: Math.round(raw.quantity * unitPricePaise),
-    });
-  }
-
-  const subtotalPaise = verifiedItems.reduce((s, it) => s + it.lineTotalPaise, 0);
-  const deliveryChargePaise = params.fulfillmentType === 'DELIVERY' ? 2000 : 0;
-  const totalPaise = Math.round(subtotalPaise + deliveryChargePaise);
-  const orderNumber = makeOrderNumber();
-
-  const orderPayload = {
-    orderNumber,
-    customerId: user.uid,
-    storeId: store.id,
-    storeOwnerId: store.owner_id,
-    shopName: store.name,
-    customerName: user.displayName,
-    customerPhone: user.phone,
-    deliveryAddress: params.deliveryAddress.trim(),
-    fulfillmentType: params.fulfillmentType,
-    status: 'PENDING_STORE_REVIEW',
-    paymentMethod: params.paymentMethod,
-    paymentStatus: 'UNPAID',
-    items: verifiedItems,
-    subtotalPaise,
-    deliveryChargePaise,
-    totalPaise,
-    customerNote: params.customerNote.trim().slice(0, 300),
-    proposalNote: '',
-    rejectionReason: '',
-    revisionCount: 0,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'orders', orderId), orderPayload);
-  batch.set(doc(db, 'payments', orderId), {
-    orderId,
-    customerId: user.uid,
-    storeId: store.id,
-    storeOwnerId: store.owner_id,
-    paymentMethod: params.paymentMethod,
-    expectedAmountPaise: totalPaise,
-    paymentStatus: 'UNPAID',
-    upiId: store.upi_id || '',
-    gatewayReference: '',
-    customerMarkedSentAt: null,
-    verifiedBy: null,
-    verifiedAt: null,
-    refundStatus: 'NONE',
-    createdAt: nowIso,
-    updatedAt: nowIso,
+  if (!params.items.length) throw new Error('Basket is empty');
+  const functions = getMobileFunctions();
+  if (!functions) throw new Error('Firebase Functions is not initialized.');
+  const result = await httpsCallable(functions, 'createCustomerCheckout')({
+    storeId: store.id, items: params.items, fulfillmentType: params.fulfillmentType,
+    paymentMethod: params.paymentMethod, deliveryAddress: params.deliveryAddress,
+    customerNote: params.customerNote, idempotencyKey: params.idempotencyKey,
   });
-  batch.set(doc(db, 'order_events', `${orderId}_created`), {
-    orderId,
-    actorId: user.uid,
-    actorRole: 'CUSTOMER',
-    customerId: user.uid,
-    storeOwnerId: store.owner_id,
-    eventType: 'ORDER_CREATED',
-    toStatus: 'PENDING_STORE_REVIEW',
-    note: `Order ${orderNumber} sent for store review.`,
-    createdAt: nowIso,
-  });
-  batch.set(doc(db, 'notifications', `${orderId}_new_order`), {
-    recipientId: store.owner_id,
-    senderId: user.uid,
-    orderId,
-    storeId: store.id,
-    title: `New order ${orderNumber}`,
-    body: `${user.displayName} requested ${verifiedItems.length} item(s). Review & send receipt.`,
-    type: 'NEW_ORDER',
-    read: false,
-    createdAt: nowIso,
-  });
-  try {
-    await batch.commit();
-  } catch (error) {
-    // A commit may succeed while its acknowledgement is lost; validate before replaying.
-    try {
-      const committedOrder = await readMatchingOrder();
-      if (committedOrder) return committedOrder;
-    } catch {
-      // Keep the original commit error if the follow-up read is unavailable or mismatched.
-    }
-    throw error;
-  }
-
-  return mapOrder(orderId, orderPayload);
+  const { orderId } = result.data as { orderId: string };
+  const savedOrder = await getDoc(doc(db, 'orders', orderId));
+  if (!savedOrder.exists()) throw new Error('Order accepted, but details could not be loaded. Refresh your order list before retrying.');
+  return mapOrder(savedOrder.id, savedOrder.data());
 }
-
-export async function shopkeeperProposeMobileOrder(
-  user: MobileAuthProfile,
-  order: MobileFirebaseOrder,
-  params: {
-    mode: 'ACCEPT_AS_REQUESTED' | 'REVISE';
-    items: Order['items'];
-    deliveryChargePaise: number;
-    note: string;
-  }
-): Promise<void> {
-  const db = getMobileFirestore();
-  if (!db) throw new Error('Firestore not initialized');
-  const nowIso = new Date().toISOString();
-
-  const cleanItems = params.items.map((it) => {
-    const unitPrice = Math.round(Number(it.unit_price_paise_snapshot || 0));
-    return {
-      productId: String(it.product_id || ''),
-      productNameSnapshot: it.product_name_snapshot,
-      unitSnapshot: it.unit_snapshot,
-      quantity: it.quantity,
-      unitPricePaiseSnapshot: unitPrice,
-      lineTotalPaise: Math.round(it.quantity * unitPrice),
-    };
-  });
-  const subtotalPaise = cleanItems.reduce((s, it) => s + it.lineTotalPaise, 0);
-  const deliveryChargePaise = Math.max(0, Math.round(params.deliveryChargePaise));
-  const finalAmountPaise = Math.round(subtotalPaise + deliveryChargePaise);
-  const nextStatus = params.mode === 'REVISE' ? 'PROPOSAL_SENT' : 'AWAITING_CUSTOMER_CONFIRMATION';
-  const nextRev = (order.revision_count || 0) + 1;
-
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'orders', order.id), {
-    status: nextStatus,
-    items: cleanItems,
-    subtotalPaise,
-    deliveryChargePaise,
-    totalPaise: finalAmountPaise,
-    proposalNote: params.note.trim().slice(0, 300),
-    revisionCount: nextRev,
-    updatedAt: nowIso,
-  });
-  if (order.payment_status === 'UNPAID') {
-    batch.update(doc(db, 'payments', order.id), {
-      expectedAmountPaise: finalAmountPaise,
-      updatedAt: nowIso,
-    });
-  }
-  batch.set(doc(collection(db, 'receipts')), {
-    orderId: order.id,
-    orderNumber: order.order_number,
-    revision: nextRev,
-    customerId: order.customer_id,
-    storeId: order.shop_id,
-    storeOwnerId: user.uid,
-    shopName: order.shop_name,
-    customerName: order.customer_name,
-    items: cleanItems,
-    subtotalPaise,
-    deliveryChargePaise,
-    finalAmountPaise,
-    paymentMethod: order.payment_method || 'CASH_ON_DELIVERY',
-    status: nextStatus,
-    note: params.note.trim().slice(0, 300),
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'order_events')), {
-    orderId: order.id,
-    actorId: user.uid,
-    actorRole: 'SHOPKEEPER',
-    customerId: order.customer_id,
-    storeOwnerId: user.uid,
-    eventType: params.mode === 'REVISE' ? 'ITEMS_CHANGED' : 'SHOPKEEPER_ACCEPTED',
-    fromStatus: order.status,
-    toStatus: nextStatus,
-    note: params.note.trim() || 'Shopkeeper sent Kirana Parchi receipt for confirmation.',
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'notifications')), {
-    recipientId: order.customer_id,
-    senderId: user.uid,
-    orderId: order.id,
-    storeId: order.shop_id,
-    title: params.mode === 'REVISE' ? `Revised proposal for ${order.order_number}` : `Receipt ready for ${order.order_number}`,
-    body: params.note.trim() || `${order.shop_name} sent a receipt for your explicit confirmation.`,
-    type: 'RECEIPT_PROPOSAL',
-    read: false,
-    createdAt: nowIso,
-  });
-  await batch.commit();
+export async function shopkeeperProposeMobileOrder(user: MobileAuthProfile, order: MobileFirebaseOrder, params: { mode: 'ACCEPT_AS_REQUESTED' | 'REVISE'; items: Order['items']; deliveryChargePaise: number; note: string }): Promise<void> {
+  const functions = getMobileFunctions();
+  if (!functions) throw new Error('Firebase Functions is not initialized.');
+  await httpsCallable(functions, 'proposeShopkeeperOrder')({ orderId: order.id, mode: params.mode, items: params.items.map((item) => ({ productId: item.product_id, quantity: item.quantity })), deliveryChargePaise: params.deliveryChargePaise, note: params.note });
 }
-
-export async function shopkeeperRejectMobileOrder(
-  user: MobileAuthProfile,
-  order: MobileFirebaseOrder,
-  reason: string
-): Promise<void> {
-  const db = getMobileFirestore();
-  if (!db) throw new Error('Firestore not initialized');
-  const nowIso = new Date().toISOString();
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'orders', order.id), {
-    status: 'REJECTED',
-    rejectionReason: reason.trim().slice(0, 300),
-    updatedAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'order_events')), {
-    orderId: order.id,
-    actorId: user.uid,
-    actorRole: 'SHOPKEEPER',
-    customerId: order.customer_id,
-    storeOwnerId: user.uid,
-    eventType: 'SHOPKEEPER_REJECTED',
-    fromStatus: order.status,
-    toStatus: 'REJECTED',
-    note: reason.trim(),
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'notifications')), {
-    recipientId: order.customer_id,
-    senderId: user.uid,
-    orderId: order.id,
-    storeId: order.shop_id,
-    title: `Order ${order.order_number} rejected`,
-    body: reason.trim(),
-    type: 'ORDER_REJECTED',
-    read: false,
-    createdAt: nowIso,
-  });
-  await batch.commit();
+export async function shopkeeperRejectMobileOrder(user: MobileAuthProfile, order: MobileFirebaseOrder, reason: string): Promise<void> {
+  const functions = getMobileFunctions();
+  if (!functions) throw new Error('Firebase Functions is not initialized.');
+  await httpsCallable(functions, 'rejectShopkeeperOrder')({ orderId: order.id, reason });
 }
-
-export async function customerReplyMobileReceipt(
-  user: MobileAuthProfile,
-  order: MobileFirebaseOrder,
-  responseType: MobileCustomerReply,
-  note = ''
-): Promise<void> {
-  const db = getMobileFirestore();
-  if (!db) throw new Error('Firestore not initialized');
-  const nowIso = new Date().toISOString();
-
-  const nextStatus =
-    responseType === 'CONFIRM_ORDER' || responseType === 'ACCEPT_PROPOSED_CHANGES'
-      ? 'CONFIRMED'
-      : responseType === 'REQUEST_CHANGES'
-        ? 'PENDING_STORE_REVIEW'
-        : 'CANCELLED';
-
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'orders', order.id), {
-    status: nextStatus,
-    ...(note.trim() ? { customerNote: note.trim().slice(0, 300) } : {}),
-    updatedAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'customer_responses')), {
-    orderId: order.id,
-    customerId: user.uid,
-    storeOwnerId: order.store_owner_id,
-    responseType,
-    note: note.trim().slice(0, 300),
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'order_events')), {
-    orderId: order.id,
-    actorId: user.uid,
-    actorRole: 'CUSTOMER',
-    customerId: user.uid,
-    storeOwnerId: order.store_owner_id,
-    eventType: responseType,
-    fromStatus: order.status,
-    toStatus: nextStatus,
-    note: note.trim() || `Customer selected ${responseType.replace(/_/g, ' ')}`,
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'notifications')), {
-    recipientId: order.store_owner_id,
-    senderId: user.uid,
-    orderId: order.id,
-    storeId: order.shop_id,
-    title: `Customer replied on ${order.order_number}`,
-    body: `${user.displayName}: ${responseType.replace(/_/g, ' ')}`,
-    type: 'CUSTOMER_RESPONSE',
-    read: false,
-    createdAt: nowIso,
-  });
-  await batch.commit();
+export async function customerReplyMobileReceipt(user: MobileAuthProfile, order: MobileFirebaseOrder, responseType: MobileCustomerReply, note = ''): Promise<void> {
+  const functions = getMobileFunctions();
+  if (!functions) throw new Error('Firebase Functions is not initialized.');
+  await httpsCallable(functions, 'transitionCustomerOrder')({ orderId: order.id, responseType, note });
 }
-
-export async function shopkeeperAdvanceMobileFulfillment(
-  user: MobileAuthProfile,
-  order: MobileFirebaseOrder,
-  nextStatus: string
-): Promise<void> {
-  if (nextStatus === 'COMPLETED') {
-    if (user.role !== 'SHOPKEEPER') throw new Error('Only a shopkeeper can complete an order.');
-    const functions = getMobileFunctions();
-    if (!functions) throw new Error('Firebase Functions is not initialized.');
-    await httpsCallable(functions, 'completeShopkeeperOrder')({ orderId: order.id });
-    return;
-  }
-  const db = getMobileFirestore();
-  if (!db) throw new Error('Firestore not initialized');
-  const nowIso = new Date().toISOString();
-
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'orders', order.id), { status: nextStatus, updatedAt: nowIso });
-  batch.set(doc(collection(db, 'order_events')), {
-    orderId: order.id,
-    actorId: user.uid,
-    actorRole: 'SHOPKEEPER',
-    customerId: order.customer_id,
-    storeOwnerId: user.uid,
-    eventType: nextStatus === 'COMPLETED' ? 'ORDER_COMPLETED' : 'STATUS_UPDATED',
-    fromStatus: order.status,
-    toStatus: nextStatus,
-    note: `Order moved to ${nextStatus.replace(/_/g, ' ')}`,
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'notifications')), {
-    recipientId: order.customer_id,
-    senderId: user.uid,
-    orderId: order.id,
-    storeId: order.shop_id,
-    title: `Order ${order.order_number}: ${nextStatus.replace(/_/g, ' ')}`,
-    body: `${order.shop_name} updated your order status.`,
-    type: 'ORDER_STATUS',
-    read: false,
-    createdAt: nowIso,
-  });
-  await batch.commit();
-
-  if (nextStatus === 'COMPLETED') {
-    for (const it of order.items) {
-      if (!it.product_id) continue;
-      const pRef = doc(db, 'products', it.product_id);
-      const pSnap = await getDoc(pRef);
-      if (pSnap.exists()) {
-        const cur = Number(pSnap.data().stockQuantity || 0);
-        await updateDoc(pRef, {
-          stockQuantity: Math.max(0, Number((cur - it.quantity).toFixed(2))),
-          updatedAt: nowIso,
-        });
-      }
-    }
-  }
+export async function shopkeeperAdvanceMobileFulfillment(user: MobileAuthProfile, order: MobileFirebaseOrder, nextStatus: string): Promise<void> {
+  const functions = getMobileFunctions();
+  if (!functions) throw new Error('Firebase Functions is not initialized.');
+  const callable = nextStatus === 'COMPLETED' ? 'completeShopkeeperOrder' : 'advanceShopkeeperOrder';
+  await httpsCallable(functions, callable)({ orderId: order.id, fromStatus: order.status, status: nextStatus });
 }
-
-export async function customerMarkMobileUpiSent(
-  user: MobileAuthProfile,
-  order: MobileFirebaseOrder,
-  reference: string
-): Promise<void> {
-  const db = getMobileFirestore();
-  if (!db) throw new Error('Firestore not initialized');
-  const nowIso = new Date().toISOString();
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'payments', order.id), {
-    paymentStatus: 'PENDING_VERIFICATION',
-    gatewayReference: reference.trim().slice(0, 80),
-    customerMarkedSentAt: nowIso,
-    updatedAt: nowIso,
-  });
-  batch.update(doc(db, 'orders', order.id), {
-    paymentStatus: 'PENDING_VERIFICATION',
-    updatedAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'order_events')), {
-    orderId: order.id,
-    actorId: user.uid,
-    actorRole: 'CUSTOMER',
-    customerId: user.uid,
-    storeOwnerId: order.store_owner_id,
-    eventType: 'PAYMENT_STATUS_CHANGED',
-    note: `Customer reported UPI sent (pending shopkeeper verification).`,
-    createdAt: nowIso,
-  });
-  batch.set(doc(collection(db, 'notifications')), {
-    recipientId: order.store_owner_id,
-    senderId: user.uid,
-    orderId: order.id,
-    storeId: order.shop_id,
-    title: `Verify UPI for ${order.order_number}`,
-    body: `${user.displayName} marked UPI sent. Verify in your UPI app before confirming.`,
-    type: 'PAYMENT',
-    read: false,
-    createdAt: nowIso,
-  });
-  await batch.commit();
+export async function customerMarkMobileUpiSent(user: MobileAuthProfile, order: MobileFirebaseOrder, reference: string): Promise<void> {
+  const functions = getMobileFunctions();
+  if (!functions) throw new Error('Firebase Functions is not initialized.');
+  await httpsCallable(functions, 'markCustomerUpiSent')({ orderId: order.id, reference });
 }
-
 export async function shopkeeperVerifyMobilePayment(
   user: MobileAuthProfile,
   order: MobileFirebaseOrder,

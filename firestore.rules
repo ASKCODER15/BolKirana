@@ -549,6 +549,9 @@ service cloud.firestore {
       allow update: if isAuthenticated() &&
         resource.data.ownerId == request.auth.uid &&
         request.resource.data.ownerId == resource.data.ownerId &&
+        ((!('reservedQuantity' in resource.data) && !('reservedQuantity' in request.resource.data)) ||
+          ('reservedQuantity' in resource.data && request.resource.data.reservedQuantity == resource.data.reservedQuantity)) &&
+        request.resource.data.stockQuantity >= resource.data.get('reservedQuantity', 0) &&
         isImmutableIfPresent('storeId') &&
         isImmutableIfPresent('createdAt') &&
         isValidProduct(request.resource.data);
@@ -559,21 +562,17 @@ service cloud.firestore {
     // 4. Orders (strict customer + storeOwner isolation; role-enforced state machine)
     match /orders/{orderId} {
       allow read: if isParticipant(resource.data);
-      allow create: if isAuthenticated() &&
-        hasUserRole('CUSTOMER') &&
-        request.resource.data.customerId == request.auth.uid &&
-        isStoreOwnedBy(request.resource.data.storeId, request.resource.data.storeOwnerId) &&
-        request.resource.data.status == 'PENDING_STORE_REVIEW' &&
-        request.resource.data.paymentStatus == 'UNPAID' &&
-        isValidOrder(request.resource.data) &&
-        paymentAfterMatchesOrder(orderId, request.resource.data);
-      allow update: if isAuthenticated() &&
-        areImmutableFieldsUnchanged(['customerId', 'storeId', 'storeOwnerId']) &&
-        isImmutableIfPresent('createdAt') &&
-        isValidOrder(request.resource.data) &&
-        paymentAfterMatchesOrder(orderId, request.resource.data) &&
-        (isValidCustomerOrderUpdate() || isValidShopkeeperOrderUpdate());
-      allow delete: if false;
+      // Customer checkout and every lifecycle transition go through callable
+      // Functions so prices, inventory reservations and order/payment mirrors
+      // are committed together. Admin SDK calls bypass these client rules.
+      allow create, update, delete: if false;
+    }
+
+    // Inventory holds are server-managed and visible only to order participants.
+    match /inventory_reservations/{reservationId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.customerId == request.auth.uid || resource.data.storeOwnerId == request.auth.uid);
+      allow create, update, delete: if false;
     }
 
     // 5. Order Events (append-only audit log)

@@ -848,7 +848,7 @@ export function subscribeStores(cb: (stores: LiveStore[]) => void): Unsubscribe 
   };
 }
 
-export function subscribeStoreProducts(storeId: string, cb: (products: LiveProduct[]) => void): Unsubscribe {
+export function subscribeStoreProducts(storeId: string, cb: (products: LiveProduct[]) => void, onError?: (error: Error) => void): Unsubscribe {
   if (!storeId) {
     cb([]);
     return () => {};
@@ -858,7 +858,7 @@ export function subscribeStoreProducts(storeId: string, cb: (products: LiveProdu
     const q = query(collection(db, 'products'), where('storeId', '==', storeId), orderBy('name', 'asc'));
     return onSnapshot(q, (snap) => {
       cb(snap.docs.map((d) => mapFirestoreProduct(d.id, d.data())));
-    });
+    }, (error) => onError?.(error));
   }
   let cancelled = false;
   const load = async () => {
@@ -978,132 +978,21 @@ export async function submitCustomerOrder(
   if (params.items.length === 0) throw new Error('Cart is empty.');
   if (isFirebaseConfigured) {
     const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    const orderId = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `ord_${Date.now()}`;
-
-    // A retry after a successful submit returns the original order, even if stock changed.
-    const existingOrder = await getDoc(doc(db, 'orders', orderId));
-    if (existingOrder.exists()) {
-      const prior = existingOrder.data();
-      if (prior.customerId !== user.uid || prior.storeId !== store.id) {
-        throw new Error('This order reference already belongs to another account or store.');
-      }
-      return { id: orderId, ...prior } as LiveOrder;
-    }
-
-    // Always re-read trusted product prices & stock from Firestore before saving
-    const verifiedItems: LiveOrderItem[] = [];
-    for (const entry of params.items) {
-      if (!Number.isFinite(entry.quantity) || entry.quantity <= 0) {
-        throw new Error(`Invalid quantity for ${entry.product.name}.`);
-      }
-      const pSnap = await getDoc(doc(db, 'products', entry.product.id));
-      if (!pSnap.exists()) throw new Error(`${entry.product.name} is no longer listed.`);
-      const pd = pSnap.data();
-      if (pd.isAvailable === false) throw new Error(`${pd.name} is currently unavailable.`);
-      const avail = Math.max(0, Number(pd.stockQuantity || 0) - Number(pd.reservedQuantity || 0));
-      if (entry.quantity > avail) {
-        throw new Error(`Insufficient stock for ${pd.name}. Available: ${avail} ${pd.unit}.`);
-      }
-      const unitPrice = Math.round(Number(pd.pricePaise));
-      verifiedItems.push({
-        productId: pSnap.id,
-        productNameSnapshot: String(pd.name),
-        unitSnapshot: String(pd.unit),
-        quantity: entry.quantity,
-        unitPricePaiseSnapshot: unitPrice,
-        lineTotalPaise: Math.round(entry.quantity * unitPrice),
-      });
-    }
-
-    const subtotalPaise = verifiedItems.reduce((sum, it) => sum + it.lineTotalPaise, 0);
-    const deliveryChargePaise = params.fulfillmentType === 'DELIVERY' ? 2000 : 0;
-    const totalPaise = Math.round(subtotalPaise + deliveryChargePaise);
-    const orderNumber = makeOrderNumber();
-
-    const orderDoc = {
-      orderNumber,
-      customerId: user.uid,
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    const result = await httpsCallable(functions, 'createCustomerCheckout')({
       storeId: store.id,
-      storeOwnerId: store.ownerId,
-      shopName: store.name,
-      customerName: user.displayName,
-      customerPhone: user.phone,
-      deliveryAddress: params.deliveryAddress.trim(),
+      items: params.items.map(({ product, quantity }) => ({ productId: product.id, quantity })),
       fulfillmentType: params.fulfillmentType,
-      status: 'PENDING_STORE_REVIEW' as LiveOrderStatus,
       paymentMethod: params.paymentMethod,
-      paymentStatus: 'UNPAID' as PaymentStatusCode,
-      items: verifiedItems,
-      subtotalPaise,
-      deliveryChargePaise,
-      totalPaise,
-      customerNote: params.customerNote.trim().slice(0, 300),
-      proposalNote: '',
-      rejectionReason: '',
-      revisionCount: 0,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'orders', orderId), orderDoc);
-    batch.set(doc(db, 'payments', orderId), {
-      orderId,
-      customerId: user.uid,
-      storeId: store.id,
-      storeOwnerId: store.ownerId,
-      paymentMethod: params.paymentMethod,
-      expectedAmountPaise: totalPaise,
-      paymentStatus: 'UNPAID',
-      upiId: store.upiId || '',
-      gatewayReference: '',
-      customerMarkedSentAt: null,
-      verifiedBy: null,
-      verifiedAt: null,
-      refundStatus: 'NONE',
-      createdAt: nowIso,
-      updatedAt: nowIso,
+      deliveryAddress: params.deliveryAddress,
+      customerNote: params.customerNote,
+      idempotencyKey: params.idempotencyKey,
     });
-    batch.set(doc(db, 'order_events', `${orderId}_created`), {
-      orderId,
-      actorId: user.uid,
-      actorRole: 'CUSTOMER',
-      customerId: user.uid,
-      storeId: store.id,
-      storeOwnerId: store.ownerId,
-      eventType: 'ORDER_CREATED',
-      toStatus: 'PENDING_STORE_REVIEW',
-      note: `Order ${orderNumber} submitted for store review.`,
-      createdAt: nowIso,
-    });
-    batch.set(doc(db, 'notifications', `${orderId}_new_order`), {
-      recipientId: store.ownerId,
-      senderId: user.uid,
-      orderId,
-      storeId: store.id,
-      title: `New order ${orderNumber}`,
-      body: `${user.displayName} requested ${verifiedItems.length} item(s). Review & send receipt.`,
-      type: 'NEW_ORDER',
-      read: false,
-      createdAt: nowIso,
-    });
-    try {
-      await batch.commit();
-    } catch (error) {
-      // Two quick taps can race past the first existence check. If the other request
-      // won with this same idempotency key, return its saved order instead of duplicating it.
-      const racedOrder = await getDoc(doc(db, 'orders', orderId));
-      if (racedOrder.exists()) {
-        const prior = racedOrder.data();
-        if (prior.customerId === user.uid && prior.storeId === store.id) {
-          return { id: orderId, ...prior } as LiveOrder;
-        }
-      }
-      throw error;
-    }
-
-    return { id: orderId, ...orderDoc };
+    const response = result.data as { orderId: string };
+    const created = await getDoc(doc(db, 'orders', response.orderId));
+    if (!created.exists()) throw new Error('The order was accepted but could not be loaded. Refresh your orders before retrying.');
+    return mapFirestoreOrder(created.id, created.data());
   }
 
   const res = await localApi<{ order: Record<string, unknown> }>('/api/v2/orders', {
@@ -1133,82 +1022,14 @@ export async function shopkeeperSendProposal(
   }
 ): Promise<void> {
   if (isFirebaseConfigured) {
-    const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    const cleanItems = params.items.map((it) => ({
-      ...it,
-      unitPricePaiseSnapshot: Math.round(it.unitPricePaiseSnapshot),
-      lineTotalPaise: Math.round(it.quantity * it.unitPricePaiseSnapshot),
-    }));
-    const subtotalPaise = cleanItems.reduce((sum, i) => sum + i.lineTotalPaise, 0);
-    const deliveryChargePaise = Math.max(0, Math.round(params.deliveryChargePaise));
-    const finalAmountPaise = Math.round(subtotalPaise + deliveryChargePaise);
-    const nextStatus: LiveOrderStatus =
-      params.mode === 'REVISE' ? 'PROPOSAL_SENT' : 'AWAITING_CUSTOMER_CONFIRMATION';
-    const nextRev = (order.revisionCount || 0) + 1;
-
-    await updateDoc(doc(db, 'orders', order.id), {
-      status: nextStatus,
-      items: cleanItems,
-      subtotalPaise,
-      deliveryChargePaise,
-      totalPaise: finalAmountPaise,
-      proposalNote: params.note.trim().slice(0, 300),
-      revisionCount: nextRev,
-      updatedAt: nowIso,
-    });
-
-    if (order.paymentStatus === 'UNPAID') {
-      await updateDoc(doc(db, 'payments', order.id), {
-        expectedAmountPaise: finalAmountPaise,
-        updatedAt: nowIso,
-      });
-    }
-
-    await addDoc(collection(db, 'receipts'), {
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    await httpsCallable(functions, 'proposeShopkeeperOrder')({
       orderId: order.id,
-      orderNumber: order.orderNumber,
-      revision: nextRev,
-      customerId: order.customerId,
-      storeId: store.id,
-      storeOwnerId: user.uid,
-      shopName: store.name,
-      shopAddress: store.address,
-      shopPhone: store.phone,
-      customerName: order.customerName,
-      items: cleanItems,
-      subtotalPaise,
-      deliveryChargePaise,
-      finalAmountPaise,
-      paymentMethod: order.paymentMethod,
-      status: nextStatus,
-      note: params.note.trim().slice(0, 300),
-      createdAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'order_events'), {
-      orderId: order.id,
-      actorId: user.uid,
-      actorRole: 'SHOPKEEPER',
-      customerId: order.customerId,
-      storeOwnerId: user.uid,
-      eventType: params.mode === 'REVISE' ? 'ITEMS_CHANGED' : 'SHOPKEEPER_ACCEPTED',
-      fromStatus: order.status,
-      toStatus: nextStatus,
-      note: params.note.trim() || (params.mode === 'REVISE' ? 'Shopkeeper sent a revised proposal & receipt.' : 'Shopkeeper accepted order & generated receipt.'),
-      createdAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'notifications'), {
-      recipientId: order.customerId,
-      senderId: user.uid,
-      orderId: order.id,
-      storeId: store.id,
-      title: params.mode === 'REVISE' ? `Revised proposal for ${order.orderNumber}` : `Receipt ready for ${order.orderNumber}`,
-      body: params.note.trim() || `${store.name} sent a receipt for your confirmation.`,
-      type: 'RECEIPT_PROPOSAL',
-      read: false,
-      createdAt: nowIso,
+      mode: params.mode,
+      items: params.items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+      deliveryChargePaise: params.deliveryChargePaise,
+      note: params.note,
     });
     return;
   }
@@ -1231,36 +1052,9 @@ export async function shopkeeperSendProposal(
 export async function shopkeeperRejectOrder(user: ProductUser, order: LiveOrder, reason: string): Promise<void> {
   if (!reason.trim()) throw new Error('Rejection reason is required.');
   if (isFirebaseConfigured) {
-    const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    await updateDoc(doc(db, 'orders', order.id), {
-      status: 'REJECTED',
-      rejectionReason: reason.trim().slice(0, 300),
-      updatedAt: nowIso,
-    });
-    await addDoc(collection(db, 'order_events'), {
-      orderId: order.id,
-      actorId: user.uid,
-      actorRole: 'SHOPKEEPER',
-      customerId: order.customerId,
-      storeOwnerId: user.uid,
-      eventType: 'SHOPKEEPER_REJECTED',
-      fromStatus: order.status,
-      toStatus: 'REJECTED',
-      note: reason.trim(),
-      createdAt: nowIso,
-    });
-    await addDoc(collection(db, 'notifications'), {
-      recipientId: order.customerId,
-      senderId: user.uid,
-      orderId: order.id,
-      storeId: order.storeId,
-      title: `Order ${order.orderNumber} rejected`,
-      body: reason.trim(),
-      type: 'ORDER_REJECTED',
-      read: false,
-      createdAt: nowIso,
-    });
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    await httpsCallable(functions, 'rejectShopkeeperOrder')({ orderId: order.id, reason });
     return;
   }
   await localApi(`/api/v2/orders/${order.id}/reject`, {
@@ -1276,62 +1070,9 @@ export async function customerReplyToReceipt(
   note = ''
 ): Promise<void> {
   if (isFirebaseConfigured) {
-    const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    let nextStatus: LiveOrderStatus = order.status;
-    let eventType = 'CUSTOMER_CONFIRMED';
-
-    if (responseType === 'CONFIRM_ORDER' || responseType === 'ACCEPT_PROPOSED_CHANGES') {
-      nextStatus = 'CONFIRMED';
-      eventType = responseType === 'ACCEPT_PROPOSED_CHANGES' ? 'CUSTOMER_ACCEPTED_CHANGES' : 'CUSTOMER_CONFIRMED';
-    } else if (responseType === 'REQUEST_CHANGES') {
-      nextStatus = 'PENDING_STORE_REVIEW';
-      eventType = 'CUSTOMER_REQUESTED_CHANGES';
-    } else {
-      nextStatus = 'CANCELLED';
-      eventType = 'ORDER_CANCELLED';
-    }
-
-    await updateDoc(doc(db, 'orders', order.id), {
-      status: nextStatus,
-      ...(note.trim() ? { customerNote: note.trim().slice(0, 300) } : {}),
-      updatedAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'customer_responses'), {
-      orderId: order.id,
-      receiptId: order.latestReceipt?.id || '',
-      customerId: user.uid,
-      storeOwnerId: order.storeOwnerId,
-      responseType,
-      note: note.trim().slice(0, 300),
-      createdAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'order_events'), {
-      orderId: order.id,
-      actorId: user.uid,
-      actorRole: 'CUSTOMER',
-      customerId: user.uid,
-      storeOwnerId: order.storeOwnerId,
-      eventType,
-      fromStatus: order.status,
-      toStatus: nextStatus,
-      note: note.trim() || `Customer selected: ${responseType.replace(/_/g, ' ')}`,
-      createdAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'notifications'), {
-      recipientId: order.storeOwnerId,
-      senderId: user.uid,
-      orderId: order.id,
-      storeId: order.storeId,
-      title: `Customer replied on ${order.orderNumber}`,
-      body: `${user.displayName}: ${responseType.replace(/_/g, ' ')}${note.trim() ? ` — ${note.trim()}` : ''}`,
-      type: 'CUSTOMER_RESPONSE',
-      read: false,
-      createdAt: nowIso,
-    });
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    await httpsCallable(functions, 'transitionCustomerOrder')({ orderId: order.id, receiptId: order.latestReceipt?.id || '', responseType, note });
     return;
   }
 
@@ -1356,37 +1097,9 @@ export async function shopkeeperAdvanceFulfillment(
       await httpsCallable(functions, 'completeShopkeeperOrder')({ orderId: order.id });
       return;
     }
-    const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    await updateDoc(doc(db, 'orders', order.id), {
-      status: nextStatus,
-      updatedAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'order_events'), {
-      orderId: order.id,
-      actorId: user.uid,
-      actorRole: 'SHOPKEEPER',
-      customerId: order.customerId,
-      storeOwnerId: user.uid,
-      eventType: 'STATUS_UPDATED',
-      fromStatus: order.status,
-      toStatus: nextStatus,
-      note: `Order moved to ${nextStatus.replace(/_/g, ' ')}`,
-      createdAt: nowIso,
-    });
-
-    await addDoc(collection(db, 'notifications'), {
-      recipientId: order.customerId,
-      senderId: user.uid,
-      orderId: order.id,
-      storeId: order.storeId,
-      title: `Order ${order.orderNumber}: ${nextStatus.replace(/_/g, ' ')}`,
-      body: `${order.shopName} updated your order status.`,
-      type: 'ORDER_STATUS',
-      read: false,
-      createdAt: nowIso,
-    });
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    await httpsCallable(functions, 'advanceShopkeeperOrder')({ orderId: order.id, fromStatus: order.status, status: nextStatus });
     return;
   }
 
@@ -1398,39 +1111,9 @@ export async function shopkeeperAdvanceFulfillment(
 
 export async function customerMarkUpiSent(user: ProductUser, order: LiveOrder, reference: string): Promise<void> {
   if (isFirebaseConfigured) {
-    const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    await updateDoc(doc(db, 'payments', order.id), {
-      paymentStatus: 'PENDING_VERIFICATION',
-      gatewayReference: reference.trim().slice(0, 80),
-      customerMarkedSentAt: nowIso,
-      updatedAt: nowIso,
-    });
-    await updateDoc(doc(db, 'orders', order.id), {
-      paymentStatus: 'PENDING_VERIFICATION',
-      updatedAt: nowIso,
-    });
-    await addDoc(collection(db, 'order_events'), {
-      orderId: order.id,
-      actorId: user.uid,
-      actorRole: 'CUSTOMER',
-      customerId: user.uid,
-      storeOwnerId: order.storeOwnerId,
-      eventType: 'PAYMENT_STATUS_CHANGED',
-      note: `Customer reported UPI sent (pending shopkeeper verification).${reference.trim() ? ` Ref: ${reference.trim()}` : ''}`,
-      createdAt: nowIso,
-    });
-    await addDoc(collection(db, 'notifications'), {
-      recipientId: order.storeOwnerId,
-      senderId: user.uid,
-      orderId: order.id,
-      storeId: order.storeId,
-      title: `Verify UPI for ${order.orderNumber}`,
-      body: `${user.displayName} marked UPI sent. Verify in your UPI app before confirming.`,
-      type: 'PAYMENT',
-      read: false,
-      createdAt: nowIso,
-    });
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    await httpsCallable(functions, 'markCustomerUpiSent')({ orderId: order.id, reference });
     return;
   }
   await localApi(`/api/v2/orders/${order.id}/payment/mark-sent`, {
@@ -1456,7 +1139,7 @@ export async function shopkeeperVerifyPayment(user: ProductUser, order: LiveOrde
 }
 
 // ==================== REAL-TIME SUBSCRIPTIONS ====================
-export function subscribeUserOrders(user: ProductUser, cb: (orders: LiveOrder[]) => void): Unsubscribe {
+export function subscribeUserOrders(user: ProductUser, cb: (orders: LiveOrder[]) => void, onError?: (error: Error) => void): Unsubscribe {
   if (isFirebaseConfigured) {
     const db = getFirebaseDb()!;
     const q =
@@ -1465,7 +1148,7 @@ export function subscribeUserOrders(user: ProductUser, cb: (orders: LiveOrder[])
         : query(collection(db, 'orders'), where('customerId', '==', user.uid), orderBy('createdAt', 'desc'));
     return onSnapshot(q, (snap) => {
       cb(snap.docs.map((d) => mapFirestoreOrder(d.id, d.data())));
-    });
+    }, (error) => onError?.(error));
   }
 
   let cancelled = false;

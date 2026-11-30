@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ScrollView,
   View,
@@ -11,6 +11,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { TextInput } from '../../src/components/TextInput';
+import * as Speech from 'expo-speech';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { router } from 'expo-router';
 import {
@@ -30,12 +31,17 @@ import {
   WifiOff,
   RefreshCw,
   Settings,
+  Volume2,
+  Square,
+  Pause,
+  Play,
 } from 'lucide-react-native';
 import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type FulfillmentType, type Order } from '../../src/api';
 import {
   createMobileFirebaseOrder,
   makeMobileCheckoutKey,
+  rotateMobileCheckoutKey,
   type MobileFirebaseOrder,
   type MobilePaymentMethod,
 } from '../../src/firebaseService';
@@ -165,7 +171,6 @@ function DisconnectedBanner({
 }
 
 export default function HomeOrCounterScreen() {
-  const checkoutKeyRef = useRef(makeMobileCheckoutKey('mob_basket'));
   const {
     firebaseReady,
     authUser,
@@ -198,6 +203,9 @@ export default function HomeOrCounterScreen() {
   const [paymentMethod, setPaymentMethod] = useState('Pay at Pickup (Demo)');
   const [fbPayMethod, setFbPayMethod] = useState<MobilePaymentMethod>('PAY_AT_PICKUP');
   const [placing, setPlacing] = useState(false);
+  const [basketSpeaking, setBasketSpeaking] = useState(false);
+  const [basketSpeechPaused, setBasketSpeechPaused] = useState(false);
+  const [basketSpeechNote, setBasketSpeechNote] = useState('');
   const [selectedFbOrder, setSelectedFbOrder] = useState<MobileFirebaseOrder | null>(null);
 
   if (role === 'SHOPKEEPER') {
@@ -384,6 +392,82 @@ export default function HomeOrCounterScreen() {
   const cartMap = new Map(cart.map((c) => [c.product.id, c.quantity]));
   const totalCartUnits = cart.reduce((s, c) => s + c.quantity, 0);
   const totalCartPaise = cart.reduce((s, c) => s + Math.round(c.quantity * c.product.price_paise), 0);
+  const deliveryChargeEstimatePaise = fulfillment === 'DELIVERY' ? 2000 : 0;
+  const estimatedBasketTotalPaise = totalCartPaise + deliveryChargeEstimatePaise;
+  const basketFingerprint = cart.map(({ product, quantity }) => `${product.id}:${quantity}`).sort().join('|');
+
+  useEffect(() => {
+    void Speech.stop();
+    setBasketSpeaking(false);
+    setBasketSpeechPaused(false);
+    return () => { void Speech.stop(); };
+  }, [basketFingerprint, fulfillment, fbPayMethod, paymentMethod]);
+
+  async function speakBasketSummary() {
+    if (!cart.length) return;
+    await Speech.stop();
+    const preferred = (authUser?.preferredLanguage || customer?.preferred_language || 'HINGLISH').toUpperCase();
+    const locales: Record<string, string> = {
+      HINDI: 'hi-IN', HINGLISH: 'en-IN', MARATHI: 'mr-IN', TAMIL: 'ta-IN',
+      TELUGU: 'te-IN', KANNADA: 'kn-IN', MALAYALAM: 'ml-IN', ENGLISH: 'en-IN',
+    };
+    const requestedLocale = locales[preferred] || 'en-IN';
+    let speechLocale = requestedLocale;
+    let speechVoice: string | undefined;
+    try {
+      const voices = await Speech.getAvailableVoicesAsync();
+      const voice = voices.find((item) => item.language.toLowerCase() === requestedLocale.toLowerCase())
+        || voices.find((item) => item.language.toLowerCase().startsWith(requestedLocale.slice(0, 2).toLowerCase()));
+      if (voice) speechVoice = voice.identifier;
+      else {
+        const fallback = voices.find((item) => item.language.toLowerCase() === 'en-in')
+          || voices.find((item) => item.language.toLowerCase().startsWith('en'));
+        speechLocale = fallback?.language || 'en-US';
+        speechVoice = fallback?.identifier;
+      }
+    } catch {
+      setBasketSpeechNote('Using your device’s default voice. Voice availability varies by device.');
+    }
+    const languageCopy: Record<string, { intro: string; total: string; delivery: string; pickup: string; payment: string }> = {
+      hi: { intro: 'आपकी टोकरी में', total: 'कुल अनुमानित राशि', delivery: 'होम डिलीवरी', pickup: 'दुकान से पिकअप', payment: 'भुगतान का तरीका' },
+      mr: { intro: 'तुमच्या टोपलीमध्ये', total: 'अंदाजे एकूण रक्कम', delivery: 'घरपोच डिलिव्हरी', pickup: 'दुकानातून पिकअप', payment: 'पेमेंट पद्धत' },
+      ta: { intro: 'உங்கள் கூடையில்', total: 'மதிப்பிடப்பட்ட மொத்தம்', delivery: 'வீட்டு விநியோகம்', pickup: 'கடையில் பெற்றுக்கொள்ளுதல்', payment: 'கட்டண முறை' },
+      te: { intro: 'మీ బుట్టలో', total: 'అంచనా మొత్తం', delivery: 'ఇంటి డెలివరీ', pickup: 'దుకాణం నుండి తీసుకోవడం', payment: 'చెల్లింపు విధానం' },
+      kn: { intro: 'ನಿಮ್ಮ ಬುಟ್ಟಿಯಲ್ಲಿ', total: 'ಅಂದಾಜು ಒಟ್ಟು ಮೊತ್ತ', delivery: 'ಮನೆಗೆ డెలివరీ', pickup: 'ಅಂಗಡಿಯಿಂದ ಪಡೆದುಕೊಳ್ಳಿ', payment: 'ಪಾವತಿ ವಿಧಾನ' },
+      ml: { intro: 'നിങ്ങളുടെ ബാസ്കറ്റിൽ', total: 'ഏകദേശ മൊത്തം', delivery: 'ഹോം ഡെലിവറി', pickup: 'കടയിൽ നിന്ന് വാങ്ങുക', payment: 'പണമടയ്ക്കുന്ന രീതി' },
+    };
+    const lang = speechLocale.slice(0, 2).toLowerCase();
+    const copy = languageCopy[lang] || { intro: 'Your basket has', total: 'Estimated order total', delivery: 'Home delivery', pickup: 'Self pickup', payment: 'Payment method' };
+    const money = (paise: number) => `${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })} rupees`;
+    const itemSummary = cart.map(({ product, quantity }) => {
+      const name = lang === 'en' ? product.name : (product.local_name || product.name);
+      return `${name}, ${quantity} ${product.unit}, ${money(product.price_paise)} per ${product.unit}, line total ${money(Math.round(quantity * product.price_paise))}.`;
+    }).join(' ');
+    const paymentLabel = firebaseReady ? fbPayMethod.replace(/_/g, ' ').toLowerCase() : paymentMethod.replace(' (Demo)', '');
+    const summary = `${copy.intro}: ${itemSummary} ${copy.total}: ${money(estimatedBasketTotalPaise)}. ${fulfillment === 'DELIVERY' ? copy.delivery : copy.pickup}. ${copy.payment}: ${paymentLabel}. Prices and delivery fee are estimates until the store confirms the order.`;
+    const hasRequestedVoice = speechLocale.toLowerCase().startsWith(requestedLocale.slice(0, 2).toLowerCase());
+    setBasketSpeechNote(hasRequestedVoice ? `Using an available ${requestedLocale} device voice.` : `No ${requestedLocale} voice is installed. Using ${speechLocale} voice and English guidance.`);
+    setBasketSpeaking(true);
+    setBasketSpeechPaused(false);
+    Speech.speak(summary, {
+      language: speechLocale,
+      ...(speechVoice ? { voice: speechVoice } : {}),
+      onDone: () => setBasketSpeaking(false),
+      onStopped: () => setBasketSpeaking(false),
+      onError: () => { setBasketSpeaking(false); setBasketSpeechNote('Speech could not start. Check your device text-to-speech settings.'); },
+    });
+  }
+
+  async function stopBasketSpeech() {
+    await Speech.stop();
+    setBasketSpeaking(false);
+    setBasketSpeechPaused(false);
+  }
+
+  async function toggleBasketSpeechPause() {
+    if (basketSpeechPaused) { await Speech.resume(); setBasketSpeechPaused(false); }
+    else { await Speech.pause(); setBasketSpeechPaused(true); }
+  }
 
   async function checkoutFromDrawer() {
     if (!selectedShop || cart.length === 0 || placing) return;
@@ -393,6 +477,7 @@ export default function HomeOrCounterScreen() {
     }
     setPlacing(true);
     try {
+      const checkoutFingerprint = `${selectedShop.id}:${basketFingerprint}:${fulfillment}:${firebaseReady ? fbPayMethod : paymentMethod}`;
       if (firebaseReady && authUser) {
         const fbStore = firebaseStores.find((s) => s.id === selectedShop.id);
         if (!fbStore) throw new Error('Selected store is still syncing. Please retry.');
@@ -402,9 +487,9 @@ export default function HomeOrCounterScreen() {
           paymentMethod: fbPayMethod,
           deliveryAddress: customer?.delivery_address || authUser.deliveryAddress || 'Neighbourhood Pickup',
           customerNote: '',
-          idempotencyKey: checkoutKeyRef.current,
+          idempotencyKey: makeMobileCheckoutKey('mob_basket', checkoutFingerprint),
         });
-        checkoutKeyRef.current = makeMobileCheckoutKey('mob_basket');
+        rotateMobileCheckoutKey('mob_basket', checkoutFingerprint);
         setCartItems([]);
         setBasketOpen(false);
         Alert.alert(
@@ -663,6 +748,28 @@ export default function HomeOrCounterScreen() {
               </Pressable>
             </View>
 
+            {cart.length > 0 && (
+              <View style={{ gap: 5 }}>
+                <View style={styles.rowGap}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Listen to my basket" style={[styles.voiceBasketBtn, { flex: 1 }]} onPress={() => void speakBasketSummary()}>
+                    <Volume2 size={16} color={COLORS.customer} />
+                    <Text style={styles.voiceBasketText}>{basketSpeaking && !basketSpeechPaused ? 'Replay basket' : 'Listen to my basket'}</Text>
+                  </Pressable>
+                  {basketSpeaking && (
+                    <>
+                      <Pressable accessibilityRole="button" accessibilityLabel={basketSpeechPaused ? 'Resume basket speech' : 'Pause basket speech'} style={styles.voiceControlBtn} onPress={() => void toggleBasketSpeechPause()}>
+                        {basketSpeechPaused ? <Play size={16} color={COLORS.customer} /> : <Pause size={16} color={COLORS.customer} />}
+                      </Pressable>
+                      <Pressable accessibilityRole="button" accessibilityLabel="Stop basket speech" style={styles.voiceControlBtn} onPress={() => void stopBasketSpeech()}>
+                        <Square size={15} color={COLORS.danger} />
+                      </Pressable>
+                    </>
+                  )}
+                </View>
+                {basketSpeechNote ? <Text accessibilityLiveRegion="polite" style={styles.metaText}>{basketSpeechNote}</Text> : null}
+              </View>
+            )}
+
             <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 8 }}>
               {cart.map(({ product, quantity }) => (
                 <View key={product.id} style={styles.drawerItem}>
@@ -755,9 +862,12 @@ export default function HomeOrCounterScreen() {
               </ScrollView>
 
               <View style={styles.totalRow}>
-                <Text style={styles.cardTitle}>Verified Total</Text>
-                <Text style={styles.drawerTotal}>{formatPaise(totalCartPaise)}</Text>
+                <Text style={styles.cardTitle}>Estimated total</Text>
+                <Text style={styles.drawerTotal}>{formatPaise(estimatedBasketTotalPaise)}</Text>
               </View>
+              <Text style={styles.metaText}>
+                Subtotal {formatPaise(totalCartPaise)}{fulfillment === 'DELIVERY' ? ` · delivery estimate ${formatPaise(deliveryChargeEstimatePaise)}` : ''}. Final price is confirmed by the store.
+              </Text>
 
               <Pressable
                 style={[styles.primaryBtn, { backgroundColor: COLORS.customer }]}
@@ -766,7 +876,7 @@ export default function HomeOrCounterScreen() {
               >
                 <Check size={16} color="#FFFFFF" />
                 <Text style={styles.primaryBtnText}>
-                  {placing ? 'Sending order…' : `Confirm & Send Order (${formatPaise(totalCartPaise)})`}
+                  {placing ? 'Checking price and stock…' : `Confirm & Send Order (${formatPaise(estimatedBasketTotalPaise)})`}
                 </Text>
               </Pressable>
             </View>
@@ -862,6 +972,9 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(28,25,21,0.55)', justifyContent: 'flex-end' },
   drawerSheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: SPACING.md, gap: 12 },
   drawerTitle: { fontSize: 18, fontWeight: '800', color: COLORS.ink },
+  voiceBasketBtn: { minHeight: 44, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: COLORS.customer, backgroundColor: COLORS.customerSoft, borderRadius: RADIUS.sm, paddingHorizontal: 12 },
+  voiceBasketText: { color: COLORS.customer, fontWeight: '800', fontSize: 13 },
+  voiceControlBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.canvas, borderRadius: RADIUS.sm },
   closeBtn: { padding: 6, backgroundColor: COLORS.well, borderRadius: 99 },
   drawerItem: { backgroundColor: COLORS.canvas, borderRadius: RADIUS.sm, padding: 10, borderWidth: 1, borderColor: COLORS.border },
   removeBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
