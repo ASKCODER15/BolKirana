@@ -113,6 +113,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     userInterfaceStyle: 'light',
     icon: brandIcon,
     extra: {
+      eas: { projectId: 'c14ee10f-c403-47b3-ad1c-d12c372a68da' },
       appVariant: variant,
       defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
       lockRole: true,
