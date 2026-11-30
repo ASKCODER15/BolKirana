@@ -26,6 +26,8 @@ const VOICE_LANGS = [
 ] as const;
 
 const SAMPLE_PHRASES = [
+  'दो kilo atta और one packet milk, please deliver to my home',
+  'एक kilo sugar aur two packet दूध भेज देना',
   'Raju bhaiya, do kilo atta, ek kilo chini aur do packet doodh bhej dena',
   '1 kilo sugar and 1 kilo chini, 2 kg rice (semantic dedup)',
   'दादा, २ किलो तांदूळ, १ किलो साखर आणि २ पॅकेट दूध घरी पाठवा',
@@ -95,7 +97,7 @@ export default function SpeakOrOrdersInboxScreen() {
   const [isListening, setIsListening] = useState(false);
   const [sttAvailable, setSttAvailable] = useState(true);
   const [statusNote, setStatusNote] = useState(
-    'Tap microphone to speak in Hindi, Marathi, Tamil, Telugu, Kannada, Malayalam, Hinglish, or English.'
+    'Tap microphone and speak in your preferred language. You can mix Hindi and English in the same grocery request.'
   );
   const [semanticNotes, setSemanticNotes] = useState<string[]>([]);
   const [unmatchedItems, setUnmatchedItems] = useState<string[]>([]);
@@ -123,7 +125,11 @@ export default function SpeakOrOrdersInboxScreen() {
   useSpeechRecognitionEvent('start', () => setIsListening(true));
   useSpeechRecognitionEvent('end', () => setIsListening(false));
   useSpeechRecognitionEvent('result', (event) => {
-    const text = event.results?.[0]?.transcript ?? '';
+    const text = Array.from(event.results ?? [])
+      .map((result) => result?.transcript?.trim() ?? '')
+      .filter(Boolean)
+      .join(' ')
+      .trim();
     if (!text) return;
     if (role === 'SHOPKEEPER') {
       setShopCmdText(text);

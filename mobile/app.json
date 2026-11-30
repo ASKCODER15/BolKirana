@@ -1,26 +1,29 @@
 {
   "expo": {
     "name": "BolKirana",
-    "slug": "bolkirana-mobile",
+    "slug": "bolkirana",
     "scheme": "bolkirana",
-    "version": "1.0.0",
+    "version": "1.1.3",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "com.bolkirana.mobile",
+      "package": "com.askcoder15.bolkirana.customer",
       "adaptiveIcon": {
-        "backgroundColor": "#0F5438"
+        "backgroundColor": "#0F5438",
+        "foregroundImage": "./assets/bolkirana-customer.png"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO"
-      ]
+      ],
+      "versionCode": 6,
+      "icon": "./assets/bolkirana-customer.png"
     },
     "ios": {
-      "bundleIdentifier": "com.bolkirana.mobile",
+      "bundleIdentifier": "com.askcoder15.bolkirana.customer",
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "BolKirana uses your microphone to understand spoken grocery orders in Marathi, Hindi, Hinglish, and English.",
-        "NSSpeechRecognitionUsageDescription": "BolKirana converts spoken grocery lists into store basket items."
+        "NSMicrophoneUsageDescription": "BolKirana uses the microphone to understand grocery orders and shopkeeper commands in Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam, and English.",
+        "NSSpeechRecognitionUsageDescription": "BolKirana recognizes spoken grocery lists and shopkeeper commands in supported Indian languages."
       }
     },
     "plugins": [
@@ -28,10 +31,12 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Allow BolKirana to use the microphone for voice grocery ordering.",
-          "speechRecognitionPermission": "Allow BolKirana to recognize Marathi, Hindi, and English grocery speech."
+          "microphonePermission": "Allow BolKirana to use the microphone for voice grocery ordering and shopkeeper operations.",
+          "speechRecognitionPermission": "Allow BolKirana to recognize Hindi, Marathi, Hinglish, Tamil, Telugu, Kannada, Malayalam, and English speech."
         }
       ]
-    ]
+    ],
+    "icon": "./assets/bolkirana-customer.png",
+    "infoPlist": {}
   }
 }

@@ -269,13 +269,26 @@ The reported project verification includes:
 
 The live Firebase E2E tests covered registration, store discovery, order placement, customer/shopkeeper access isolation, receipt proposals, customer replies, payment verification, fulfillment, and notifications.
 
+
+### Multilingual Voice Ordering
+
+The web, Android, and Express parser paths share the same phrase rules for Hindi, Marathi, Hinglish, English, Tamil, Telugu, Kannada, and Malayalam product names, quantities, and common grocery synonyms. Mixed examples such as "दो kilo atta aur one packet milk" are parsed as one multi-item request without asking the customer to switch languages mid-sentence.
+
+The speech-recognition service still produces the transcript first. On Android, the customer chooses the language they speak most; whether the phone's speech-recognition engine captures every code-switched word correctly depends on the installed recognition service and must be verified on a physical device.
+
+### Order Saving and Cloud Connection
+
+In Firebase mode, customer checkout rechecks product availability and prices in Firestore, then saves the order, payment record, order event, and shopkeeper notification in one Firestore batch. The shopkeeper app listens to the store's orders and notifications in real time. The mobile Profile screen includes a live Firestore connection check that reads the signed-in user's own profile.
+
+The website defaults to the existing `bolkirana-market-2026` Firebase project when no Vite Firebase overrides are supplied. Local Express + SQLite remains a separate demo backend; it is not the same database as cloud Firestore.
+
 ### Android Testing Disclosure
 
 The v1.1.2 APKs were built and their package IDs, version numbers, HTTPS configuration, and signatures were verified.
 
 Physical Android installation, microphone interaction, native speech recognition, and Google Sign-In have not yet been independently verified on a physical device. Google Sign-In is implemented in code, but do not treat it as device-tested until a real Android sign-in succeeds.
 
-The APKs are internal sideloading builds, not Play Store releases. The v1.1.2 source configuration now declares Android versionName 1.1.2 and versionCode 5; the already-published APK binaries were built before this metadata correction and must be rebuilt to carry the corrected internal version.
+The published v1.1.2 APKs are internal sideloading builds, not Play Store releases. The current source has moved to Android versionName 1.1.3 and versionCode 6 so the next APK build installs as a new app update. The published v1.1.2 APK binaries remain unchanged until that new build is produced.
 
 ---
 

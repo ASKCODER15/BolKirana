@@ -13,6 +13,7 @@ import {
   setDoc,
   updateDoc,
   addDoc,
+  writeBatch,
   query,
   where,
   orderBy,
@@ -20,6 +21,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from './firebaseClient';
+import { splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from '../voiceLanguage';
 
 export type AccountRole = 'CUSTOMER' | 'SHOPKEEPER';
 export type FulfillmentMode = 'PICKUP' | 'DELIVERY';
@@ -265,16 +267,6 @@ function makeOrderNumber(): string {
 }
 
 // Deterministic client-side multilingual grocery voice matcher (works offline & on Firebase Spark without Cloud Functions)
-const NUMBER_WORDS: Record<string, number> = {
-  ek: 1, one: 1, एक: 1, '१': 1, ondru: 1, okati: 1, ondu: 1,
-  do: 2, two: 2, दो: 2, दोन: 2, '२': 2, irandu: 2, rendu: 2, eradu: 2,
-  teen: 3, three: 3, तीन: 3, '३': 3,
-  char: 4, four: 4, चार: 4, '४': 4,
-  paanch: 5, panch: 5, five: 5, पांच: 5, पाच: 5, '५': 5,
-  aadha: 0.5, adha: 0.5, half: 0.5, आधा: 0.5, अर्धा: 0.5,
-  dedh: 1.5, '1.5': 1.5,
-};
-
 export function matchVoiceTranscriptToStoreProducts(
   transcript: string,
   products: LiveProduct[]
@@ -282,58 +274,57 @@ export function matchVoiceTranscriptToStoreProducts(
   matched: Array<{ product: LiveProduct; quantity: number; lineTotalPaise: number }>;
   unmatchedSegments: string[];
 } {
-  const cleaned = transcript
-    .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
-    .replace(/\b(aur|and|ani|आणि|और|,|\+)\b/gi, '|');
-  const segments = cleaned
-    .split('|')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const byProductId = new Map<string, { product: LiveProduct; quantity: number }>();
+  const segments = splitVoiceOrderSegments(transcript);
+  const byProductId = new Map<string, { product: LiveProduct; quantity: number; matchedTerm: string }>();
   const unmatchedSegments: string[] = [];
 
-  for (const seg of segments) {
-    const lower = seg.toLowerCase();
-    let qty = 1;
-    const numMatch = lower.match(/(\d+(?:\.\d+)?)/);
-    if (numMatch) {
-      qty = Math.max(0.5, Math.min(50, Number(numMatch[1])));
-    } else {
-      for (const [w, val] of Object.entries(NUMBER_WORDS)) {
-        if (lower.includes(w)) {
-          qty = val;
-          break;
-        }
+  for (const segment of segments) {
+    const lower = segment.toLocaleLowerCase();
+    let best: { product: LiveProduct; term: string; available: number } | null = null;
+
+    for (const product of products) {
+      const available = Math.max(0, product.stockQuantity - product.reservedQuantity);
+      if (!product.isAvailable || available <= 0) continue;
+      const terms = getMultilingualProductTerms([product.name, product.localName, product.aliases || '']);
+      const term = terms.find((candidate) => {
+        const normalized = candidate.toLocaleLowerCase();
+        return lower.includes(normalized);
+      });
+      if (term && (!best || term.length > best.term.length)) {
+        best = { product, term, available };
       }
     }
 
-    const found = products.find((p) => {
-      const tokens = `${p.name} ${p.localName} ${p.aliases}`
-        .toLowerCase()
-        .split(/[,/\s]+/)
-        .filter((t) => t.length >= 3);
-      return tokens.some((tok) => lower.includes(tok));
-    });
+    if (!best) {
+      if (segment.length > 1) unmatchedSegments.push(segment);
+      continue;
+    }
 
-    if (found && found.isAvailable && found.stockQuantity > 0) {
-      const existing = byProductId.get(found.id);
-      if (existing) {
-        // Cross-language synonym deduplication (e.g. sugar + chini -> single product entry)
-        existing.quantity = Math.min(found.stockQuantity, Number((existing.quantity + qty).toFixed(2)));
-      } else {
-        byProductId.set(found.id, { product: found, quantity: Math.min(found.stockQuantity, qty) });
-      }
-    } else if (seg.length > 2) {
-      unmatchedSegments.push(seg);
+    const quantity = extractVoiceQuantity(segment);
+    const existing = byProductId.get(best.product.id);
+    if (existing) {
+      const explicitlyAdditional =
+        /\b(?:add|extra|more|additional|aur add|aur chahiye|और जोड़|ज्यादा)\b/iu.test(segment);
+      const isSameTerm = existing.matchedTerm === best.term;
+      const proposed = explicitlyAdditional || isSameTerm
+        ? existing.quantity + quantity
+        : Math.max(existing.quantity, quantity);
+      existing.quantity = Math.min(best.available, Number(proposed.toFixed(2)));
+      if (best.term.length > existing.matchedTerm.length) existing.matchedTerm = best.term;
+    } else {
+      byProductId.set(best.product.id, {
+        product: best.product,
+        quantity: Math.min(best.available, quantity),
+        matchedTerm: best.term,
+      });
     }
   }
 
   return {
-    matched: Array.from(byProductId.values()).map((entry) => ({
-      product: entry.product,
-      quantity: entry.quantity,
-      lineTotalPaise: Math.round(entry.quantity * entry.product.pricePaise),
+    matched: Array.from(byProductId.values()).map(({ product, quantity }) => ({
+      product,
+      quantity,
+      lineTotalPaise: Math.round(quantity * product.pricePaise),
     })),
     unmatchedSegments,
   };
@@ -791,8 +782,9 @@ export async function submitCustomerOrder(
       updatedAt: nowIso,
     };
 
-    await setDoc(doc(db, 'orders', orderId), orderDoc);
-    await setDoc(doc(db, 'payments', orderId), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'orders', orderId), orderDoc);
+    batch.set(doc(db, 'payments', orderId), {
       orderId,
       customerId: user.uid,
       storeId: store.id,
@@ -809,18 +801,19 @@ export async function submitCustomerOrder(
       createdAt: nowIso,
       updatedAt: nowIso,
     });
-    await addDoc(collection(db, 'order_events'), {
+    batch.set(doc(db, 'order_events', `${orderId}_created`), {
       orderId,
       actorId: user.uid,
       actorRole: 'CUSTOMER',
       customerId: user.uid,
+      storeId: store.id,
       storeOwnerId: store.ownerId,
       eventType: 'ORDER_CREATED',
       toStatus: 'PENDING_STORE_REVIEW',
       note: `Order ${orderNumber} submitted for store review.`,
       createdAt: nowIso,
     });
-    await addDoc(collection(db, 'notifications'), {
+    batch.set(doc(db, 'notifications', `${orderId}_new_order`), {
       recipientId: store.ownerId,
       senderId: user.uid,
       orderId,
@@ -831,6 +824,7 @@ export async function submitCustomerOrder(
       read: false,
       createdAt: nowIso,
     });
+    await batch.commit();
 
     return { id: orderId, ...orderDoc };
   }

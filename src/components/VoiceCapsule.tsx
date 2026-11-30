@@ -55,6 +55,8 @@ const CAPSULE_LANGUAGES = [
 type CapsuleLangCode = (typeof CAPSULE_LANGUAGES)[number]['code'];
 
 const CUSTOMER_SAMPLES = [
+  'दो kilo atta और one packet milk, please deliver to my home',
+  'एक kilo sugar aur two packet दूध भेज देना',
   'Raju bhaiya, do kilo atta, ek kilo chini aur do packet doodh bhej dena',
   'दादा, २ किलो तांदूळ, १ किलो साखर आणि २ पॅकेट दूध घरी पाठवा',
   '2 kilo arisi, 1 kilo sarkkarai, 2 packet paal',

@@ -18,7 +18,7 @@
         "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "532862952418",
         "EXPO_PUBLIC_FIREBASE_APP_ID": "1:532862952418:web:36b933838bec30d7e74fbb",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "532862952418-89e27ulvkubvjqjjt01hgjf9ihk9nvp3.apps.googleusercontent.com",
-        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "true"
+        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "false"
       }
     },
     "shopkeeper-apk": {
@@ -36,7 +36,7 @@
         "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "532862952418",
         "EXPO_PUBLIC_FIREBASE_APP_ID": "1:532862952418:web:36b933838bec30d7e74fbb",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "532862952418-89e27ulvkubvjqjjt01hgjf9ihk9nvp3.apps.googleusercontent.com",
-        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "true"
+        "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "false"
       }
     },
     "customer-production": {
