@@ -21,11 +21,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { formatPaise, formatLocalTime } from '../api';
+import { isFirebaseConfigured } from '../services/firebaseClient';
 import { ParchiSerratedEdge } from './IndianPrimitives';
 import {
   getBackendModeLabel,
+  completeGoogleProfile,
   registerUserAccount,
   signInUserAccount,
+  signInWithGoogleAccount,
   signOutUserAccount,
   subscribeAuthSession,
   subscribeStores,
@@ -46,6 +49,7 @@ import {
   shopkeeperVerifyPayment,
   matchVoiceTranscriptToStoreProducts,
   type AccountRole,
+  type GoogleProfileDraft,
   type FulfillmentMode,
   type PaymentMethodCode,
   type ProductUser,
@@ -96,8 +100,9 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   const [myStore, setMyStore] = useState<LiveStore | null>(null);
 
   // Auth / Landing modal state
-  const [authMode, setAuthMode] = useState<'LANDING' | 'SIGNIN' | 'SIGNUP'>('LANDING');
+  const [authMode, setAuthMode] = useState<'LANDING' | 'SIGNIN' | 'SIGNUP' | 'GOOGLE_SETUP'>('LANDING');
   const [signupRole, setSignupRole] = useState<AccountRole>('CUSTOMER');
+  const [googleDraft, setGoogleDraft] = useState<GoogleProfileDraft | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -108,6 +113,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
   const [upiIdInput, setUpiIdInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   // Shared live data
   const [stores, setStores] = useState<LiveStore[]>([]);
@@ -268,6 +274,68 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
     } finally {
       setAuthBusy(false);
     }
+  }
+
+  async function handleGoogleSignIn() {
+    setAuthError('');
+    setGoogleBusy(true);
+    try {
+      const res = await signInWithGoogleAccount(signupRole);
+      if (res.kind === 'profile') {
+        setUser(res.user);
+        setMyStore(res.store);
+        notify(`Signed in as ${res.user.displayName}`);
+        setAuthMode('LANDING');
+        return;
+      }
+      setGoogleDraft(res.draft);
+      setDisplayName(res.draft.displayName);
+      setEmail(res.draft.email);
+      setPassword('');
+      setAuthMode('GOOGLE_SETUP');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
+
+  async function handleGoogleProfileSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleDraft) return;
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      const res = await completeGoogleProfile(googleDraft, {
+        displayName,
+        phone,
+        deliveryAddress,
+        storeName,
+        storeAddress,
+        upiId: upiIdInput,
+      });
+      setUser(res.user);
+      setMyStore(res.store);
+      notify(`Welcome ${res.user.displayName}! Google profile created.`);
+      setGoogleDraft(null);
+      setAuthMode('LANDING');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Google profile setup failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function cancelGoogleSetup() {
+    try {
+      await signOutUserAccount();
+    } catch {
+      // ignore cancellation cleanup errors
+    }
+    setGoogleDraft(null);
+    setPassword('');
+    setAuthError('');
+    setAuthMode('LANDING');
   }
 
   function updateCart(prod: LiveProduct, delta: number) {
@@ -560,32 +628,92 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
           ) : (
             <section className="prod-auth-card">
               <div className="order-head">
-                <h2>{authMode === 'SIGNIN' ? 'Sign In to BolKirana' : 'Create Your BolKirana Account'}</h2>
-                <button type="button" className="btn-secondary btn-compact" onClick={() => setAuthMode('LANDING')}>
+                <h2>
+                  {authMode === 'GOOGLE_SETUP'
+                    ? 'Complete Your Google Profile'
+                    : authMode === 'SIGNIN'
+                      ? 'Sign In to BolKirana'
+                      : 'Create Your BolKirana Account'}
+                </h2>
+                <button
+                  type="button"
+                  className="btn-secondary btn-compact"
+                  onClick={() => (authMode === 'GOOGLE_SETUP' ? void cancelGoogleSetup() : setAuthMode('LANDING'))}
+                >
                   Back
                 </button>
               </div>
               {authError && <div className="prod-error">{authError}</div>}
 
-              <form onSubmit={handleAuthSubmit} className="prod-form">
-                {authMode === 'SIGNUP' && (
+              {authMode === 'GOOGLE_SETUP' && googleDraft && (
+                <p className="prod-sub" style={{ marginBottom: 12 }}>
+                  Google account: <strong>{googleDraft.email}</strong>
+                </p>
+              )}
+
+              {isFirebaseConfigured && authMode !== 'GOOGLE_SETUP' && (
+                <div style={{ marginBottom: 14, paddingBottom: 14, borderBottom: '1px solid var(--color-border)' }}>
+                  <p className="prod-sub" style={{ marginBottom: 8 }}>
+                    Continue as
+                  </p>
+                  <div className="prod-seg" style={{ marginBottom: 10 }}>
+                    <button
+                      type="button"
+                      className={signupRole === 'CUSTOMER' ? 'seg-active-cust' : 'seg-idle'}
+                      onClick={() => setSignupRole('CUSTOMER')}
+                    >
+                      <User size={15} /> Customer
+                    </button>
+                    <button
+                      type="button"
+                      className={signupRole === 'SHOPKEEPER' ? 'seg-active-shop' : 'seg-idle'}
+                      onClick={() => setSignupRole('SHOPKEEPER')}
+                    >
+                      <Store size={15} /> Shopkeeper
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void handleGoogleSignIn()}
+                    disabled={authBusy || googleBusy}
+                  >
+                    {googleBusy
+                      ? 'Opening Google…'
+                      : `Continue with Google as ${signupRole === 'SHOPKEEPER' ? 'Shopkeeper' : 'Customer'}`}
+                  </button>
+                </div>
+              )}
+
+              <form
+                onSubmit={authMode === 'GOOGLE_SETUP' ? handleGoogleProfileSubmit : handleAuthSubmit}
+                className="prod-form"
+              >
+                {(authMode === 'SIGNUP' || authMode === 'GOOGLE_SETUP') && (
                   <>
-                    <div className="prod-seg">
-                      <button
-                        type="button"
-                        className={signupRole === 'CUSTOMER' ? 'seg-active-cust' : 'seg-idle'}
-                        onClick={() => setSignupRole('CUSTOMER')}
-                      >
-                        <User size={15} /> Customer
-                      </button>
-                      <button
-                        type="button"
-                        className={signupRole === 'SHOPKEEPER' ? 'seg-active-shop' : 'seg-idle'}
-                        onClick={() => setSignupRole('SHOPKEEPER')}
-                      >
-                        <Store size={15} /> Shopkeeper
-                      </button>
-                    </div>
+                    {authMode === 'GOOGLE_SETUP' ? (
+                      <p className="prod-sub" style={{ marginBottom: 10 }}>
+                        Account type:{' '}
+                        <strong>{googleDraft?.role === 'SHOPKEEPER' ? 'Shopkeeper' : 'Customer'}</strong> — fixed at first sign-in
+                      </p>
+                    ) : (
+                      <div className="prod-seg">
+                        <button
+                          type="button"
+                          className={signupRole === 'CUSTOMER' ? 'seg-active-cust' : 'seg-idle'}
+                          onClick={() => setSignupRole('CUSTOMER')}
+                        >
+                          <User size={15} /> Customer
+                        </button>
+                        <button
+                          type="button"
+                          className={signupRole === 'SHOPKEEPER' ? 'seg-active-shop' : 'seg-idle'}
+                          onClick={() => setSignupRole('SHOPKEEPER')}
+                        >
+                          <Store size={15} /> Shopkeeper
+                        </button>
+                      </div>
+                    )}
                     <label>
                       Full Name
                       <input
@@ -651,39 +779,60 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                   </>
                 )}
 
-                <label>
-                  Email Address
-                  <input
-                    className="field-input"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                  />
-                </label>
-                <label>
-                  Password (min 6 characters)
-                  <input
-                    className="field-input"
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••"
-                  />
-                </label>
+                {authMode !== 'GOOGLE_SETUP' && (
+                  <>
+                    <label>
+                      Email Address
+                      <input
+                        className="field-input"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                      />
+                    </label>
+                    <label>
+                      Password (min 6 characters)
+                      <input
+                        className="field-input"
+                        type="password"
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••"
+                      />
+                    </label>
+                  </>
+                )}
 
                 <button
                   type="submit"
-                  className={authMode === 'SIGNUP' && signupRole === 'SHOPKEEPER' ? 'btn-shop' : 'btn-primary'}
+                  className={
+                    (authMode === 'SIGNUP' || authMode === 'GOOGLE_SETUP') &&
+                    (authMode === 'GOOGLE_SETUP' ? googleDraft?.role : signupRole) === 'SHOPKEEPER'
+                      ? 'btn-shop'
+                      : 'btn-primary'
+                  }
                   disabled={authBusy}
                 >
-                  {authBusy ? 'Please wait…' : authMode === 'SIGNIN' ? 'Sign In' : `Create ${signupRole === 'SHOPKEEPER' ? 'Shopkeeper' : 'Customer'} Account`}
+                  {authBusy
+                    ? 'Please wait…'
+                    : authMode === 'GOOGLE_SETUP'
+                      ? 'Complete profile & continue'
+                      : authMode === 'SIGNIN'
+                        ? 'Sign In'
+                        : `Create ${signupRole === 'SHOPKEEPER' ? 'Shopkeeper' : 'Customer'} Account`}
                 </button>
+                {authMode === 'GOOGLE_SETUP' && (
+                  <button type="button" className="link-btn" onClick={() => void cancelGoogleSetup()}>
+                    Cancel Google sign-in
+                  </button>
+                )}
               </form>
 
+              {authMode !== 'GOOGLE_SETUP' && (
               <p className="prod-sub" style={{ textAlign: 'center', marginTop: 12 }}>
                 {authMode === 'SIGNIN' ? (
                   <>
@@ -701,6 +850,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
                   </>
                 )}
               </p>
+              )}
             </section>
           )}
         </main>

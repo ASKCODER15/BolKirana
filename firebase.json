@@ -1,7 +1,8 @@
 {
   "auth": {
     "providers": {
-      "emailPassword": true
+      "emailPassword": true,
+      "google": true
     }
   },
   "firestore": {
