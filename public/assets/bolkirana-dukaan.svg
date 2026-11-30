@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>BolKirana Dukaan</title><desc>Orange app tile with a clean deep-green neighbourhood kirana storefront, striped awning, shelves and grocery bag.</desc>
+<defs><clipPath id="awningClip"><path d="M224 398 H800 V476 C800 512 778 540 746 540 C714 540 692 512 692 484 C692 512 670 540 638 540 C606 540 584 512 584 484 C584 512 562 540 530 540 C498 540 476 512 476 484 C476 512 454 540 422 540 C390 540 368 512 368 484 C368 512 346 540 314 540 C282 540 260 512 260 476 Z"/></clipPath></defs>
+<rect width="1024" height="1024" rx="210" fill="#D66A10"/>
+<!-- Voice waves, shared language with the Customer mark -->
+<path d="M790 255 Q862 335 790 415 M838 214 Q942 335 838 456" fill="none" stroke="#FFFDF4" stroke-width="38" stroke-linecap="round"/>
+<path d="M790 255 Q862 335 790 415 M838 214 Q942 335 838 456" fill="none" stroke="#024B26" stroke-width="22" stroke-linecap="round"/>
+<!-- Store roofline -->
+<path d="M238 411 L322 300 Q338 280 364 280 H660 Q686 280 702 300 L786 411" fill="none" stroke="#FFFDF4" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M238 411 L322 300 Q338 280 364 280 H660 Q686 280 702 300 L786 411" fill="none" stroke="#024B26" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- Awning: clear alternating stripes inside one crisp scalloped silhouette -->
+<path d="M224 398 H800 V476 C800 512 778 540 746 540 C714 540 692 512 692 484 C692 512 670 540 638 540 C606 540 584 512 584 484 C584 512 562 540 530 540 C498 540 476 512 476 484 C476 512 454 540 422 540 C390 540 368 512 368 484 C368 512 346 540 314 540 C282 540 260 512 260 476 Z" fill="#FFFDF4" stroke="#024B26" stroke-width="25" stroke-linejoin="round"/>
+<g clip-path="url(#awningClip)">
+<path d="M224 390 H322 V548 H224 Z M420 390 H518 V548 H420 Z M616 390 H714 V548 H616 Z" fill="#024B26"/>
+<path d="M322 390 H420 V548 H322 Z M518 390 H616 V548 H518 Z M714 390 H812 V548 H714 Z" fill="#FFFDF4"/>
+</g>
+<path d="M224 398 H800" fill="none" stroke="#024B26" stroke-width="25" stroke-linecap="round"/>
+<!-- Shop body -->
+<path d="M296 535 H728 V786 H296 Z" fill="#FFFDF4" stroke="#024B26" stroke-width="27" stroke-linejoin="round"/>
+<!-- Shelves and grocery goods -->
+<path d="M334 640 H500 M334 718 H500" fill="none" stroke="#024B26" stroke-width="18" stroke-linecap="round"/>
+<rect x="350" y="590" width="36" height="42" rx="7" fill="#D66A10" stroke="#024B26" stroke-width="10"/>
+<rect x="405" y="580" width="38" height="52" rx="8" fill="#FFFDF4" stroke="#024B26" stroke-width="10"/>
+<rect x="459" y="600" width="28" height="32" rx="6" fill="#D66A10" stroke="#024B26" stroke-width="9"/>
+<rect x="352" y="665" width="45" height="42" rx="6" fill="#FFFDF4" stroke="#024B26" stroke-width="10"/>
+<rect x="414" y="660" width="69" height="48" rx="6" fill="#D66A10" stroke="#024B26" stroke-width="10"/>
+<!-- Grocery carry bag and fresh produce -->
+<path d="M535 687 H690 L674 786 H551 Z" fill="#FFF3D7" stroke="#024B26" stroke-width="19" stroke-linejoin="round"/>
+<path d="M568 684 Q566 634 608 640 Q652 643 645 685" fill="none" stroke="#024B26" stroke-width="17" stroke-linecap="round"/>
+<path d="M592 683 Q575 640 548 651 Q554 690 597 700 Z" fill="#2B7152" stroke="#024B26" stroke-width="10"/>
+<path d="M626 682 Q642 637 677 650 Q671 690 633 700 Z" fill="#2B7152" stroke="#024B26" stroke-width="10"/>
+<circle cx="615" cy="680" r="23" fill="#D66A10" stroke="#024B26" stroke-width="9"/>
+<!-- Store counter/base -->
+<path d="M254 790 H770 Q790 790 790 812 V846 H234 V812 Q234 790 254 790 Z" fill="#FFFDF4" stroke="#024B26" stroke-width="26" stroke-linejoin="round"/>
+</svg>

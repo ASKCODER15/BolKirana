@@ -10,6 +10,7 @@
       },
       "env": {
         "APP_VARIANT": "customer",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "532862952418-89e27ulvkubvjqjjt01hgjf9ihk9nvp3.apps.googleusercontent.com",
         "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "true"
       }
     },
@@ -20,6 +21,7 @@
       },
       "env": {
         "APP_VARIANT": "shopkeeper",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "532862952418-89e27ulvkubvjqjjt01hgjf9ihk9nvp3.apps.googleusercontent.com",
         "BOLKIRANA_ALLOW_LAN_CLEARTEXT": "true"
       }
     },

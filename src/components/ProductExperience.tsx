@@ -389,7 +389,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
       <div className="prod-shell">
         <header className="prod-topbar">
           <div className="prod-brand">
-            <img src="/assets/bolkirana-mark.jpg" alt="BolKirana" className="prod-mark" />
+            <img src="/assets/bolkirana-customer-256.png" alt="BolKirana" className="prod-mark" />
             <div>
               <strong style={{ fontSize: '1.1rem' }}>BolKirana</strong>
               <div className="prod-sub">{getBackendModeLabel()}</div>
@@ -702,7 +702,7 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
     <div className="prod-shell">
       <header className="prod-topbar">
         <div className="prod-brand">
-          <img src="/assets/bolkirana-mark.jpg" alt="BolKirana" className="prod-mark" />
+          <img src="/assets/bolkirana-customer-256.png" alt="BolKirana" className="prod-mark" />
           <div>
             <strong>{user.role === 'SHOPKEEPER' ? myStore?.name || 'BolKirana Dukaan' : 'BolKirana'}</strong>
             <div className="prod-sub">

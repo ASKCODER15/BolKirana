@@ -14,6 +14,9 @@ const variant = (process.env.APP_VARIANT || 'customer').toLowerCase() === 'shopk
   : 'customer';
 
 const isShopkeeper = variant === 'shopkeeper';
+const brandIcon = isShopkeeper
+  ? './assets/bolkirana-dukaan.png'
+  : './assets/bolkirana-customer.png';
 const backendMode = (process.env.EXPO_PUBLIC_BACKEND_MODE || 'firebase').toLowerCase() === 'express'
   ? 'express'
   : 'firebase';
@@ -108,7 +111,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     version: '1.1.1',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
-    icon: './assets/bolkirana-mark.jpg',
+    icon: brandIcon,
     extra: {
       appVariant: variant,
       defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
@@ -130,10 +133,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         ? './google-services.shopkeeper.json'
         : './google-services.customer.json',
       versionCode: 4,
-      icon: './assets/bolkirana-mark.jpg',
+      icon: brandIcon,
       adaptiveIcon: {
-        foregroundImage: './assets/bolkirana-mark.jpg',
-        backgroundColor: isShopkeeper ? '#0F5438' : '#C84312',
+        foregroundImage: brandIcon,
+        backgroundColor: '#D66A10',
       },
       permissions: [
         'android.permission.RECORD_AUDIO',

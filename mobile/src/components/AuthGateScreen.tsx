@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -51,6 +52,9 @@ export function AuthGateScreen({
   onAuthenticated: (profile: MobileAuthProfile) => void;
 }) {
   const isShopkeeper = expectedRole === 'SHOPKEEPER';
+  const brandLogo = isShopkeeper
+    ? require('../../assets/bolkirana-dukaan-256.png')
+    : require('../../assets/bolkirana-customer-256.png');
   const accent = isShopkeeper ? COLORS.shop : COLORS.customer;
   const accentSoft = isShopkeeper ? COLORS.shopSoft : COLORS.customerSoft;
   const appName = isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana';
@@ -214,7 +218,7 @@ export function AuthGateScreen({
         >
           <View style={styles.brandRow}>
             <View style={[styles.logoWrap, { backgroundColor: accentSoft }]}>
-              <View style={[styles.logoMark, { backgroundColor: accent }]} />
+              <Image source={brandLogo} style={styles.logoImage} resizeMode="contain" />
             </View>
             <View style={styles.brandText}>
               <Text style={styles.brandName}>{appName}</Text>
@@ -558,7 +562,7 @@ const styles = StyleSheet.create({
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: SPACING.md },
   logoWrap: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  logoMark: { width: 22, height: 22, borderRadius: 7 },
+  logoImage: { width: 42, height: 42, borderRadius: 14 },
   brandText: { flex: 1 },
   brandName: { fontSize: 18, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.3 },
   roleLabel: { fontSize: 11.5, fontWeight: '800', letterSpacing: 0.7, textTransform: 'uppercase' },
