@@ -315,7 +315,7 @@ export function MarketplaceFooter({
       <div className="footer-grid">
         <div className="footer-brand-col">
           <div className="brand-lockup">
-            <img src="/assets/bolkirana-mark.jpg" alt="BolKirana mark" className="brand-mark" />
+            <img src="/assets/bolkirana-customer-256.png" alt="BolKirana mark" className="brand-mark" />
             <div>
               <div className="brand-wordmark">BolKirana</div>
               <span className="brand-sub hindi">बोलकिराना — Voice-First Neighbourhood Market</span>

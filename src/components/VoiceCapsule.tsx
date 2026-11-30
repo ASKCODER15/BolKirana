@@ -429,7 +429,7 @@ export function VoiceCapsule({
             aria-expanded={expanded}
             aria-label="Toggle BolKirana Voice Capsule"
           >
-            <img src="/assets/bolkirana-mark.jpg" alt="" className="vc-mark" />
+            <img src="/assets/bolkirana-customer-256.png" alt="" className="vc-mark" />
             <span className="vc-status-text">
               {machineState === 'LISTENING'
                 ? `Listening · ${timerStr}`

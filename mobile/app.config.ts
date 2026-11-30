@@ -14,6 +14,9 @@ const variant = (process.env.APP_VARIANT || 'customer').toLowerCase() === 'shopk
   : 'customer';
 
 const isShopkeeper = variant === 'shopkeeper';
+const brandIcon = isShopkeeper
+  ? './assets/bolkirana-dukaan.png'
+  : './assets/bolkirana-customer.png';
 const backendMode = (process.env.EXPO_PUBLIC_BACKEND_MODE || 'firebase').toLowerCase() === 'express'
   ? 'express'
   : 'firebase';
@@ -84,6 +87,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
   };
 
+  // Public OAuth Web Client ID from the existing Firebase/Google project.
+  // It is not a secret: the native Google SDK needs it to mint the ID token
+  // that Firebase Auth exchanges for a real signed-in user.
+  const googleCfg = {
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '',
+  };
+
   if (
     backendMode === 'firebase' &&
     (!firebaseCfg.apiKey || !firebaseCfg.authDomain || !firebaseCfg.projectId)
@@ -96,13 +106,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const base: ExpoConfig = {
     ...config,
     name: isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana',
-    slug: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana-customer',
+    slug: 'bolkirana',
     scheme: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana',
-    version: '1.1.1',
+    version: '1.1.2',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
-    icon: './assets/bolkirana-mark.jpg',
+    icon: brandIcon,
     extra: {
+      eas: { projectId: 'c14ee10f-c403-47b3-ad1c-d12c372a68da' },
       appVariant: variant,
       defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
       lockRole: true,
@@ -111,16 +122,22 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       suggestedLanUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_LAN_API_URL || '') : '',
       allowLanCleartext,
       firebase: firebaseCfg,
+      google: googleCfg,
     },
     android: {
       package: isShopkeeper
         ? 'com.askcoder15.bolkirana.shopkeeper'
         : 'com.askcoder15.bolkirana.customer',
-      versionCode: 4,
-      icon: './assets/bolkirana-mark.jpg',
+      // Downloaded separately from the existing Firebase project. These are public
+      // Android config files, not private keys. They are intentionally not generated here.
+      googleServicesFile: isShopkeeper
+        ? './google-services.shopkeeper.json'
+        : './google-services.customer.json',
+      versionCode: 5,
+      icon: brandIcon,
       adaptiveIcon: {
-        foregroundImage: './assets/bolkirana-mark.jpg',
-        backgroundColor: isShopkeeper ? '#0F5438' : '#C84312',
+        foregroundImage: brandIcon,
+        backgroundColor: '#D66A10',
       },
       permissions: [
         'android.permission.RECORD_AUDIO',
@@ -141,6 +158,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     plugins: [
       'expo-router',
+      '@react-native-google-signin/google-signin',
       [
         'expo-speech-recognition',
         {

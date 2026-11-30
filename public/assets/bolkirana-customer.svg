@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>BolKirana Customer</title><desc>Orange app tile with a grocery basket and voice waves, faithfully redrawn from the supplied customer logo.</desc>
+<rect width="1024" height="1024" rx="210" fill="#D66A10"/>
+<!-- basket handle -->
+<path d="M354 432 L397 300 Q411 260 453 260 L548 260 Q584 260 603 293 L662 415" fill="none" stroke="#FFFDF4" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M354 432 L397 300 Q411 260 453 260 L548 260 Q584 260 603 293 L662 415" fill="none" stroke="#2B7152" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- sound waves -->
+<path d="M690 335 Q748 389 690 443" fill="none" stroke="#FFFDF4" stroke-width="38" stroke-linecap="round"/>
+<path d="M690 335 Q748 389 690 443" fill="none" stroke="#2B7152" stroke-width="22" stroke-linecap="round"/>
+<path d="M738 296 Q821 389 738 482" fill="none" stroke="#FFFDF4" stroke-width="38" stroke-linecap="round"/>
+<path d="M738 296 Q821 389 738 482" fill="none" stroke="#2B7152" stroke-width="22" stroke-linecap="round"/>
+<path d="M785 255 Q892 389 785 524" fill="none" stroke="#FFFDF4" stroke-width="38" stroke-linecap="round"/>
+<path d="M785 255 Q892 389 785 524" fill="none" stroke="#2B7152" stroke-width="22" stroke-linecap="round"/>
+<!-- basket rim -->
+<path d="M270 438 Q270 416 294 416 H712 Q736 416 736 440 V475 H270 Z" fill="#FFFDF4" stroke="#2B7152" stroke-width="24" stroke-linejoin="round"/>
+<path d="M302 447 H704" fill="none" stroke="#2B7152" stroke-width="14" stroke-linecap="round"/>
+<!-- basket body -->
+<path d="M305 474 H700 L664 697 Q658 735 620 735 H383 Q347 735 341 697 Z" fill="#FFFDF4" stroke="#2B7152" stroke-width="25" stroke-linejoin="round"/>
+<!-- basket grid -->
+<path d="M405 495 L421 706 M505 495 V711 M604 495 L588 706" fill="none" stroke="#2B7152" stroke-width="17" stroke-linecap="round"/>
+<path d="M350 570 H678 M360 642 H666" fill="none" stroke="#2B7152" stroke-width="17" stroke-linecap="round"/>
+<!-- small leaf / produce mark -->
+<path d="M454 470 Q474 406 556 419 Q551 491 481 507 Q459 502 454 470 Z" fill="#2B7152" stroke="#FFFDF4" stroke-width="14" stroke-linejoin="round"/>
+<path d="M472 492 Q502 458 539 436" fill="none" stroke="#FFFDF4" stroke-width="10" stroke-linecap="round"/>
+</svg>

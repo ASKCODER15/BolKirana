@@ -16,9 +16,14 @@ interface FirebaseExtraConfig {
   appId?: string;
 }
 
+interface GoogleSignInExtraConfig {
+  webClientId?: string;
+}
+
 const extra = (Constants.expoConfig?.extra ?? {}) as {
   backendMode?: BackendMode;
   firebase?: FirebaseExtraConfig;
+  google?: GoogleSignInExtraConfig;
 };
 
 const firebaseConfig = {
@@ -33,6 +38,18 @@ const firebaseConfig = {
 
 export const APP_BACKEND_MODE: BackendMode =
   extra.backendMode === 'express' ? 'express' : 'firebase';
+
+/**
+ * Public Web Client ID used by the native Google Sign-In SDK to return an
+ * ID token that Firebase Auth can exchange. No private credential is stored.
+ */
+export const GOOGLE_WEB_CLIENT_ID = (
+  extra.google?.webClientId ||
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
+  ''
+).trim();
+
+export const isGoogleSignInConfigured = Boolean(GOOGLE_WEB_CLIENT_ID);
 
 export const isMobileFirebaseReady = Boolean(
   APP_BACKEND_MODE === 'firebase' &&
