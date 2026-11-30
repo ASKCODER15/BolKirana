@@ -11,7 +11,7 @@ const HINDI_DIGITS: Record<string, string> = {
 const NUMBER_WORDS: Array<[string, number]> = [
   ['दीड', 1.5], ['did', 1.5], ['डेढ़', 1.5], ['dedh', 1.5],
   ['अडीच', 2.5], ['adich', 2.5], ['ढाई', 2.5], ['dhai', 2.5],
-  ['अर्धा', 0.5], ['अर्धी', 0.5], ['ardha', 0.5], ['आधा', 0.5], ['आधी', 0.5], ['aadha', 0.5], ['aadhi', 0.5], ['half', 0.5],
+  ['अर्धा', 0.5], ['अर्धी', 0.5], ['ardha', 0.5], ['आधा', 0.5], ['आधी', 0.5], ['aadha', 0.5], ['aadhi', 0.5], ['half', 0.5], ['arai', 0.5], ['அரை', 0.5], ['అర', 0.5], ['ಅರ್ಧ', 0.5], ['അര', 0.5], ['चौथाई', 0.25], ['पाव', 0.25], ['paav', 0.25], ['quarter', 0.25], ['kaal', 0.25],
   ['एक', 1], ['ek', 1], ['one', 1], ['onru', 1], ['oru', 1], ['okati', 1], ['ondu', 1], ['onnu', 1], ['ஒன்று', 1], ['ஒரு', 1], ['ఒకటి', 1], ['ఒక', 1], ['ಒಂದು', 1], ['ಒಂದು', 1], ['ഒന്ന്', 1],
   ['दोन', 2], ['दो', 2], ['don', 2], ['do', 2], ['two', 2], ['irandu', 2], ['rendu', 2], ['eradu', 2], ['randu', 2], ['இரண்டு', 2], ['రెండు', 2], ['ಎರಡು', 2], ['രണ്ട്', 2],
   ['तीन', 3], ['तीन', 3], ['teen', 3], ['three', 3], ['moonu', 3], ['moodu', 3], ['mooru', 3], ['moonnu', 3], ['மூன்று', 3], ['మూడు', 3], ['ಮೂರು', 3], ['മൂന്ന്', 3],
@@ -58,7 +58,7 @@ export function extractVoiceQuantity(segment: string, defaultQuantity = 1): numb
   const gramMatch = normalized.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gram|grams|ग्राम)\b/u);
   if (gramMatch) {
     const grams = Number(gramMatch[1]);
-    if (Number.isFinite(grams) && grams > 0) return Math.min(100, grams >= 100 ? grams / 1000 : grams);
+    if (Number.isFinite(grams) && grams > 0) return Math.min(100, Number((grams / 1000).toFixed(3)));
   }
   const numeric = normalized.match(/(?:^|[^\p{L}])([0-9]+(?:\.[0-9]+)?)(?=$|[^\p{L}])/u);
   if (numeric) {
