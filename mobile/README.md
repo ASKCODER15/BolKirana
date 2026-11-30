@@ -2,7 +2,7 @@
 
 Standalone React Native + Expo SDK 58 + Expo Router v58 + TypeScript + React Native Reanimated v4 application under `mobile/`.
 
-## Dual Backend Mode Support (`v1.1.3`)
+## Dual Backend Mode Support (`v1.1.4`)
 
 BolKirana Mobile supports two strictly isolated backend modes (never mixed in a single session or transaction):
 
@@ -46,7 +46,7 @@ Configure `EXPO_PUBLIC_API_URL` at build time (optional) or edit and test the **
 2. **Physical Android over Wi-Fi:** `http://<WINDOWS-PC-LAN-IP>:3000` (e.g. `http://192.168.31.55:3000`; requires controlled demo Wi-Fi + Windows Firewall inbound TCP 3000 Private profile rule)
 3. **Public Cloud / HTTPS Backend:** `https://<actual-deployed-domain>`
 
-### Android Cleartext Policy & Dual APK Builds (`versionCode: 6` / `1.1.3`)
+### Android Cleartext Policy & Dual APK Builds (`versionCode: 7` / `1.1.4`)
 - Local hackathon test APKs set `BOLKIRANA_ALLOW_LAN_CLEARTEXT=true` (enabling `network_security_config.xml` + `usesCleartextTraffic="true"` strictly for controlled LAN demo testing with fictional data — never real financial or personal data).
 - Production builds set `BOLKIRANA_ALLOW_LAN_CLEARTEXT=false` to disallow cleartext HTTP and enforce HTTPS.
 
