@@ -18,12 +18,12 @@ Customers can discover nearby stores, speak their grocery requirements in Indian
 | Customer Browser App | Available through the live website |
 | Shopkeeper Browser Dashboard | Available through the live website |
 | GitHub Repository | https://github.com/ASKCODER15/BolKirana |
-| Latest Android Release | https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.2 |
+| Latest Android Release | https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.3 |
 
-### Android Applications — v1.1.2
+### Android Applications — v1.1.3
 
-- **BolKirana Customer:** [Download Customer APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.2/BolKirana-Customer-v1.1.2.apk)
-- **BolKirana Dukaan:** [Download Shopkeeper APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.2/BolKirana-Dukaan-v1.1.2.apk)
+- **BolKirana Customer:** [Download Customer APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.3/BolKirana-Customer-v1.1.3.apk)
+- **BolKirana Dukaan:** [Download Shopkeeper APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.3/BolKirana-Dukaan-v1.1.3.apk)
 
 The APKs are optional. Both customer and shopkeeper experiences are also accessible directly through the website without installing an application.
 
@@ -115,18 +115,18 @@ BolKirana supports two execution environments.
 The public website uses:
 
 - Firebase Hosting for website deployment.
-- Firebase Authentication for customer and shopkeeper accounts.
+- Firebase Authentication for customer and shopkeeper accounts, including email/password and website Google Sign-In. The Firebase project currently has the Google provider disabled; enable it in Firebase Console Authentication → Sign-in method before using the Google button on the live site.
 - Cloud Firestore for shared application data.
 - Firestore security rules for role-based data access.
 - Real-time listeners for order and notification updates.
 
 **Firebase project:** `bolkirana-market-2026`
 
-**Firestore region:** `asia-south1` (Mumbai)
+**Firestore region:** `nam5` (verified from the live database metadata; the earlier `asia-south1` note was inaccurate)
 
 Both browser experiences use the same cloud backend.
 
-The v1.1.2 Android applications are also configured to connect to this Firebase project over HTTPS.
+The v1.1.3 Android applications are also configured to connect to this Firebase project over HTTPS.
 
 ### Local Docker Application
 
@@ -259,7 +259,7 @@ The reported project verification includes:
 |---|---|
 | Root TypeScript check | Passed |
 | Mobile TypeScript check | Passed |
-| Automated test suites | 12/12 passed in GitHub Actions |
+| Automated test suites | 19/19 passed locally and in GitHub Actions |
 | Live Firebase cross-client E2E tests | 10/10 passed |
 | Production web build | Passed |
 | Docker configuration and image build | Passed |
@@ -284,11 +284,11 @@ The website defaults to the existing `bolkirana-market-2026` Firebase project wh
 
 ### Android Testing Disclosure
 
-The v1.1.2 APKs were built and their package IDs, version numbers, HTTPS configuration, and signatures were verified.
+The v1.1.3 APKs were built and their package IDs, version numbers, HTTPS configuration, and signatures were verified.
 
 Physical Android installation, microphone interaction, native speech recognition, and Google Sign-In have not yet been independently verified on a physical device. Google Sign-In is implemented in code, but do not treat it as device-tested until a real Android sign-in succeeds.
 
-The published v1.1.2 APKs are internal sideloading builds, not Play Store releases. The current source has moved to Android versionName 1.1.3 and versionCode 6 so the next APK build installs as a new app update. The published v1.1.2 APK binaries remain unchanged until that new build is produced.
+The published v1.1.3 APKs are internal sideloading builds, not Play Store releases. They were rebuilt from `main` with Android versionName 1.1.3 and versionCode 6, so they install as an update over earlier builds. Package IDs, version numbers, Firebase backend configuration and APK signatures were verified before attaching them to the GitHub release. Physical-device installation and sign-in testing are still pending.
 
 ---
 
@@ -311,9 +311,9 @@ These limitations are documented rather than presented as completed functionalit
 |---|---|
 | v1.0.1 | Initial Android applications using Express and SQLite |
 | v1.1.0 | Android Firebase migration |
-| v1.1.2 | Customer and Dukaan branding, redesigned authentication UI, native Google Sign-In implementation, Firebase configuration, and prototype downloads |
+| v1.1.3 | Customer and Dukaan branding, redesigned authentication UI, native Google Sign-In implementation, Firebase configuration, and prototype downloads |
 
-Latest release: [BolKirana v1.1.2](https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.2)
+Latest release: [BolKirana v1.1.3](https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.3)
 
 ---
 
