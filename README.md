@@ -1,87 +1,315 @@
 # BolKirana — बोलकिराना
 
-**Live Public Website (Firebase Spark Free Hosting):** https://bolkirana-market-2026.web.app  
-**Android Customer App (`v1.0.1` APK — Express/SQLite Backend):** https://github.com/ASKCODER15/BolKirana/releases/download/v1.0.1/BolKirana-Customer.apk  
-**Android Shopkeeper / Dukaan App (`v1.0.1` APK — Express/SQLite Backend):** https://github.com/ASKCODER15/BolKirana/releases/download/v1.0.1/BolKirana-Dukaan.apk  
-**GitHub Release `v1.0.1`:** https://github.com/ASKCODER15/BolKirana/releases/tag/v1.0.1
+### Local shops, local languages, one simpler way to do business.
 
-> **Important Backend Note for Android v1.0.1 APKs:** The current `v1.0.1` Android APKs connect to the **Express + SQLite** backend (`http://<LAN-IP>:3000` or HTTPS server), **not** Firebase. The public web app at `https://bolkirana-market-2026.web.app` uses Firebase Auth + Cloud Firestore. Migrating both Android apps to Firebase Auth + Cloud Firestore is planned as a separate release without overwriting `v1.0.1`.
+BolKirana is a voice-first neighbourhood grocery marketplace and kirana store management platform built for Indian households and local shopkeepers.
 
-**Voice-first Indian neighbourhood marketplace** connecting households with their local kirana dukaan. Supports real **Customer & Shopkeeper accounts**, live **order proposals & Kirana Parchi receipt replies**, verified **Cash on Delivery & manual UPI payment verification**, **7-language voice ordering** with cross-language semantic deduplication, real-time notifications, and standalone **Expo SDK 58 Android APKs**.
+Customers can discover nearby stores, speak their grocery requirements in Indian languages, review product matches and prices, and place orders. Shopkeepers can manage incoming orders, inventory, customer responses, digital receipts, and payment verification.
 
-### Dual-Mode Architecture
-- **Public Cloud Website (`https://bolkirana-market-2026.web.app`):** Runs 100% on **Firebase's no-cost Spark plan** using **Firebase Hosting**, **Firebase Authentication** (Email/Password), and **Cloud Firestore** (`asia-south1`, real-time `onSnapshot` sync + strict `firestore.rules` RBAC across 10 collections: `users`, `stores`, `products`, `orders`, `order_events`, `receipts`, `customer_responses`, `payments`, `notifications`, `udhaar_ledger`).
-- **Local / Hackathon Offline Stack (`docker compose up` on port `3000`):** Runs the **Express 5 + Node.js 22 + embedded SQLite (WAL)** backend with zero required API keys, scrypt-hashed Auth, SSE real-time events, and full offline demo mode.
+**The goal:** Make everyday digital commerce easier for neighbourhood businesses through technology that understands how people in India naturally communicate.
 
 ---
 
-## Implemented Functionality (Live & Verified)
+## Live Product
 
-### Customer Experience
-- **Neighbourhood Storefront & Retail Signboards**: Browse distinct local store identities (*Sharma Kirana & General Store*, *Gupta Provision Mart*, *Patel Daily Needs & Dairy*) backed by live SQLite inventory, aisle discovery, search, and tactile add-to-cart feedback.
-- **Indian Grocery Basket Drawer & Floating Bar**: Shows local names, price per unit, explicit quantity + measurement units (`kg`, `packet`, `litre`), stock-limit feedback, pickup/delivery selection, demo payment methods, and direct idempotent checkout.
-- **End-to-End Voice Commerce (`POST /api/voice/interpret-order`)**:
-  - Accessible directly from the Customer Home screen (`Speak` / `Speak order now`).
-  - Uses browser **Web Speech API** (`SpeechRecognition` / `webkitSpeechRecognition`) with real `AudioContext` microphone level metering when permitted, plus editable transcript and 1-tap phrase fallback.
-  - **7 Indian Languages**: Marathi (`मराठी`), Hindi / Hinglish (`हिन्दी`), Tamil (`தமிழ்`), Telugu (`తెలుగు`), Kannada (`ಕನ್ನಡ`), Malayalam (`മലയാളം`), and English (India).
-  - **Cross-Language Semantic Deduplication**: Recognizes that translated synonyms in the same order refer to the same product (e.g., `"1 kilo sugar and 1 kilo chini"` resolves to `1 kg Refined Sugar` without doubling).
-  - **Explicit Confirmation**: Reads back the exact server-priced basket (`"Kya main ye order shopkeeper ko bhej doon?"`) and requires explicit user confirmation before creating the order.
-- **Household Profile, Smart Budget Auto-Order & Live Tracker (`POST /api/voice/auto-plan`)**: Set a ₹ budget and meal/ration goal (by voice or text), auto-build a basket strictly within budget from live shelf prices, place the order, and track 5-step progress (`Placed → Accepted → Packing → Ready / Out → Delivered`) with a digital **Kirana Parchi** receipt.
-- **Monthly Ration, Grocery Budget & Customer Udhaar**: Approval-gated monthly staple plans, completed-order spending tracker, and synced Udhaar balance.
+| Platform | Link |
+|---|---|
+| Live Website | https://bolkirana-market-2026.web.app |
+| Customer Browser App | Available through the live website |
+| Shopkeeper Browser Dashboard | Available through the live website |
+| GitHub Repository | https://github.com/ASKCODER15/BolKirana |
+| Latest Android Release | https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.1 |
 
-### Shopkeeper Digital Dukaan
-- **Retail Signboard Counter & Live KPIs**: Category-specific dukaan header, Today/Monthly gross sales (with explicit gross-sales vs net-profit disclaimer), Top Moving Staples chart, and Bahi-Khata cashflow pulse.
-- **Incoming Orders & Read-Aloud TTS**: Atomic stock reservation on `ACCEPTED`, single stock deduction on `COMPLETED`, reservation release on `CANCELLED`/`REJECTED`, and 1-tap **Read Aloud** via browser `speechSynthesis` (web) / `expo-speech` (mobile).
-- **Confirmed Dukaan Voice Counter (`POST /api/voice/interpret-shopkeeper-command`)**:
-  - Read-only queries: `"आज कितने orders आए?"`, `"आज का pending order पढ़ो"`, `"Ananya ka udhaar balance batao"`.
-  - Structured mutation proposals (**always requires explicit confirmation** — `"क्या मैं यह बदलाव कर दूँ?"` — before executing validated REST endpoints): stock updates (`"आटा का stock 20 kilo कर दो"`), price updates (`"चाय का price 150 रुपये कर दो"`), new product creation, order status transitions, and shop profile phone updates (`PATCH /api/shops/:shopId`).
-- **Inventory Ledger, Bahi-Khata (Udhaar), Vendors & Ops Command Center**: TanStack Table inventory, transactional Udhaar charges/repayments, wholesaler purchase restocks, and SQLite-grounded Ops Command Center.
+### Android Applications — v1.1.1
 
-### Native Mobile Companion (`mobile/`)
-- **Expo SDK 58 (`~58.1.0`) + React Native `0.88.1` + Expo Router + Reanimated 4 + TypeScript**.
-- **Real Native Speech-to-Text**: Integrates `expo-speech-recognition` (Android `SpeechRecognizer` + `RECORD_AUDIO` permission) alongside `expo-speech` strictly for Text-to-Speech.
-- **Verification Status**: Passes `tsc --noEmit` (`0` errors), `expo-doctor` (`19/20`), and full Android Hermes bundle export (`3,754` modules). **Note:** Native STT requires an Expo Development Build (`npx expo run:android`); physical Android device runtime has not yet been tested in this environment.
+- **BolKirana Customer:** [Download Customer APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.1/BolKirana-Customer-v1.1.1.apk)
+- **BolKirana Dukaan:** [Download Shopkeeper APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.1/BolKirana-Dukaan-v1.1.1.apk)
+
+The APKs are optional. Both customer and shopkeeper experiences are also accessible directly through the website without installing an application.
 
 ---
 
-## Honest AI, Voice & Planned Capabilities
+## The Problem
 
-| Capability | Current Implementation | Planned / Not Yet Built |
-|---|---|---|
-| **Voice-to-Text (Web)** | Browser Web Speech API (`mr-IN`, `hi-IN`, `ta-IN`, `te-IN`, `kn-IN`, `ml-IN`, `en-IN`) + editable text fallback | Server-side Whisper/Indic ASR for Firefox/HTTP fallback |
-| **Voice-to-Text (Android)** | `expo-speech-recognition` (requires Expo Dev Build) | Pre-built signed APK / Play Store release |
-| **Order & Command NLP** | Fast deterministic 7-language semantic parser (`< 120 ms` offline); optional server-side `gemini-2.0-flash` when `GEMINI_API_KEY` is set | Generative multi-turn negotiation & live Gemini streaming |
-| **Shopkeeper Sahayak** | Deterministic live SQLite query engine | Generative financial forecasting & supplier WhatsApp ordering |
-| **Authentication & Payments** | `HACKATHON_DEMO_MODE` role switcher + demo payment markers | Production OTP/JWT auth + verified UPI webhooks |
+Neighbourhood grocery stores are essential to everyday life in India, but many still manage orders, stock, customer credit, and payments through manual processes.
+
+Digital shopping experiences often assume that customers are comfortable typing, navigating complex interfaces, and communicating in English.
+
+BolKirana addresses this gap by bringing voice-based customer ordering and practical shop management into one connected platform.
+
+## What BolKirana Offers
+
+### 1. Customer Experience
+
+- Discover neighbourhood grocery stores.
+- Browse products, prices, and availability.
+- Speak grocery requirements or enter them manually.
+- Match everyday product names and multilingual expressions.
+- Review quantities, product matches, and prices before ordering.
+- Confirm orders explicitly.
+- Receive digital Kirana Parchi receipts.
+- Accept proposed changes, request revisions, or cancel orders.
+- Track order progress.
+- Access monthly ration and budget features.
+
+### 2. Shopkeeper Experience
+
+- Manage a digital kirana storefront.
+- Receive customer orders.
+- Review requested items and quantities.
+- Check stock availability.
+- Propose alternative products and price changes.
+- Send digital receipts to customers.
+- Receive customer responses.
+- Manage inventory.
+- Track order progress.
+- Maintain customer Udhaar records.
+- Verify Cash on Delivery and manually verify UPI payments.
+
+### 3. Voice-First Interaction
+
+BolKirana supports multilingual grocery-order parsing across:
+
+- Hindi
+- Marathi
+- Tamil
+- Telugu
+- Kannada
+- Malayalam
+- English
+- Hinglish expressions
+
+The deterministic product matcher works with translated product names and common expressions. For example, sugar and chini can be recognised as the same grocery item.
+
+The system presents matched products for review and requires explicit customer confirmation before creating an order.
+
+Language parsing support and actual speech recognition are separate capabilities; microphone performance depends on the browser or Android device.
 
 ---
 
-## Quick Start with Docker (Zero API Keys Required)
+## How an Order Works
+
+1. A customer selects a local store.
+2. The customer speaks or types a grocery list.
+3. BolKirana matches the requested items with store products.
+4. The customer reviews quantities and prices.
+5. The customer confirms the order.
+6. The order appears in the shopkeeper's incoming orders dashboard.
+7. The shopkeeper reviews the order and can propose changes.
+8. A digital Kirana Parchi receipt is generated.
+9. The customer explicitly accepts, requests changes, or cancels.
+10. The shopkeeper processes the confirmed order.
+11. Payment is recorded and verified according to the selected method.
+12. The order moves through its fulfillment stages.
+
+Opening a receipt does not count as customer approval.
+
+---
+
+## Architecture
+
+BolKirana supports two execution environments.
+
+### Public Cloud Application
+
+The public website uses:
+
+- Firebase Hosting for website deployment.
+- Firebase Authentication for customer and shopkeeper accounts.
+- Cloud Firestore for shared application data.
+- Firestore security rules for role-based data access.
+- Real-time listeners for order and notification updates.
+
+**Firebase project:** `bolkirana-market-2026`
+
+**Firestore region:** `asia-south1` (Mumbai)
+
+Both browser experiences use the same cloud backend.
+
+The v1.1.1 Android applications are also configured to connect to this Firebase project over HTTPS.
+
+### Local Docker Application
+
+The repository also includes a local backend:
+
+- Express 5
+- Node.js 22
+- SQLite
+- SQLite WAL mode
+- Server-Sent Events for local real-time updates
+- Persistent Docker volume
+
+Local Docker mode is intended for local development, demonstration, and hackathon evaluation.
+
+It is separate from the Firebase cloud database. Data created in local SQLite mode is not automatically synchronized with the public Firebase application.
+
+---
+
+## Database Structure
+
+The Firebase application uses Cloud Firestore collections for the major product entities:
+
+- `users`
+- `stores`
+- `products`
+- `orders`
+- `order_events`
+- `receipts`
+- `customer_responses`
+- `payments`
+- `notifications`
+- `udhaar_ledger`
+
+Order records preserve product names, quantities, and price snapshots so that historical receipts are not changed when current product prices are updated.
+
+Important order transitions are recorded for traceability.
+
+Access is restricted through Firestore security rules according to the authenticated user and their role.
+
+---
+
+## Payment Workflow
+
+### Cash on Delivery / Pay at Pickup
+
+- Payment starts as unpaid.
+- The shopkeeper records collection.
+- The payment is marked verified with the responsible shopkeeper and timestamp.
+
+### UPI
+
+- The shopkeeper configures a UPI ID.
+- The customer receives payment instructions.
+- The customer can indicate that payment was sent.
+- The payment moves to pending verification.
+- The shopkeeper manually verifies receipt.
+
+A customer cannot mark their own payment as verified.
+
+**Important:** Automatic payment-gateway webhooks and automated UPI verification are not currently enabled.
+
+---
+
+## Technology Stack
+
+| Area | Technology |
+|---|---|
+| Web Application | React, TypeScript, Vite |
+| Mobile Applications | React Native, Expo, Expo Router |
+| Styling | CSS |
+| Cloud Hosting | Firebase Hosting |
+| Authentication | Firebase Authentication |
+| Cloud Database | Cloud Firestore |
+| Local Backend | Node.js, Express |
+| Local Database | SQLite |
+| Android Build | Gradle, Android SDK |
+| Version Control | Git and GitHub |
+| Voice Input | Browser Web Speech API and Expo Speech Recognition |
+| Text-to-Speech | Browser speech synthesis and Expo Speech |
+
+---
+
+## Run Locally Using Docker
+
+### Requirements
+
+- Docker Desktop
+- Git
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/ASKCODER15/BolKirana.git
+cd BolKirana
+```
+
+### 2. Start the application
 
 ```bash
 docker compose up --build -d
 ```
-Open **http://localhost:3000** and verify health at `GET http://localhost:3000/api/health`.
 
-- **SQLite Persistence (Docker):** Named volume `bolkirana_data` mounted at `/app/data/bolkirana.sqlite` (WAL mode). Survives `docker compose down` and container rebuilds.
-- **Deployment (`render.yaml`):** Configured for **Render Free** (Docker runtime, zero cost). Because Render Free does not support persistent disks, SQLite on Render Free is **ephemeral** (re-seeds cleanly on cold start). For durable cloud persistence, upgrade to Render Starter (`disk:`) or deploy the Dockerfile to Railway / Fly.io with a mounted volume, and set `ALLOWED_ORIGINS` to your deployed HTTPS URL.
+### 3. Open the application
 
-## Run Locally Without Docker (Node 22.13+)
-
-```bash
-npm install
-npm run build
-npm start
+```text
+http://localhost:3000
 ```
 
-## Verification & Automated Tests
+### 4. Check backend health
 
-```bash
-npm run typecheck          # Client + server TypeScript check
-npm test                   # 9-suite backend, 7-language NLP, semantic dedup, Udhaar & security suite
-npm audit                  # Dependency vulnerability audit
+```text
+http://localhost:3000/api/health
 ```
 
-## Security & Hackathon Demo Notice
-- **Hackathon Prototype Only (`HACKATHON_DEMO_MODE`):** Not production authentication. All seeded shops, customers, and balances are fictional demo data — do not enter real personal or financial information into a public demo instance.
-- **Security Hardening Included:** Non-root Docker runtime (`USER node`), explicit CORS allowlist (`ALLOWED_ORIGINS`), HTTP security headers (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), bounded rate limiters, server-side receipt/low-stock/shop-profile scope guards, and strict input/quantity bounds.
+### 5. Stop the application
+
+```bash
+docker compose down
+```
+
+The local Docker setup uses the configured persistent volume for SQLite data. Do not use `docker compose down -v` unless you intentionally want to remove the associated volumes.
+
+---
+
+## Testing and Verification
+
+The reported project verification includes:
+
+| Check | Reported Result |
+|---|---|
+| Root TypeScript check | Passed |
+| Mobile TypeScript check | Passed |
+| Automated test suites | 11/11 passed |
+| Live Firebase cross-client E2E tests | 10/10 passed |
+| Production web build | Passed |
+| Docker configuration and image build | Passed |
+| Customer APK signature verification | Passed |
+| Shopkeeper APK signature verification | Passed |
+| GitHub v1.1.1 release | Published |
+
+The live Firebase E2E tests covered registration, store discovery, order placement, customer/shopkeeper access isolation, receipt proposals, customer replies, payment verification, fulfillment, and notifications.
+
+### Android Testing Disclosure
+
+The v1.1.1 APKs were built and their package IDs, version numbers, HTTPS configuration, and signatures were verified.
+
+Physical Android installation, microphone interaction, and native speech recognition have not yet been independently verified on a physical device.
+
+The APKs use a local debug signing identity for direct sideloading and demo testing. They are not Play Store release-signed builds.
+
+---
+
+## Current Limitations
+
+- Automatic Razorpay/Cashfree payment verification is not enabled.
+- Automated WhatsApp and SMS notifications are not enabled.
+- Background Firebase push notifications are not configured.
+- Physical Android microphone and speech-recognition testing remains pending.
+- Advanced generative AI negotiation and financial forecasting are not implemented.
+- Local SQLite data and cloud Firestore data are separate.
+
+These limitations are documented rather than presented as completed functionality.
+
+---
+
+## Project Releases
+
+| Version | Description |
+|---|---|
+| v1.0.1 | Initial Android applications using Express and SQLite |
+| v1.1.0 | Android Firebase migration |
+| v1.1.1 | Firebase configuration and legacy LAN connection fixes; direct browser access improvements |
+
+Latest release: [BolKirana v1.1.1](https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.1)
+
+---
+
+## Project Vision
+
+BolKirana is built around a simple idea:
+
+People should not have to change how they communicate just to use digital services.
+
+By connecting neighbourhood stores and households through local languages, voice interaction, and a shared digital workflow, we aim to make technology more accessible to the businesses that already power everyday Indian life.
+
+**BolKirana — Local shops, local languages, one simpler way to do business.**
