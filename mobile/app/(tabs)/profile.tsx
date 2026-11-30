@@ -9,6 +9,7 @@ import {
   updateMobileUserProfile,
 } from '../../src/firebaseService';
 import { ServerSettingsCard } from '../../src/components/ServerSettingsCard';
+import { FirebaseConnectionCard } from '../../src/components/FirebaseConnectionCard';
 import { COLORS, RADIUS, SPACING } from '../../src/theme';
 
 const LANGUAGES = [
@@ -109,8 +110,10 @@ export default function ProfileOrOpsScreen() {
             </Pressable>
           </View>
           <Text style={styles.metaText}>{authUser.displayName} · {authUser.email}</Text>
-          <Text style={styles.metaText}>Connected to live Firebase backend: bolkirana-market-2026</Text>
+          <Text style={styles.metaText}>Signed in to the BolKirana Firebase account.</Text>
         </View>
+
+        <FirebaseConnectionCard uid={authUser.uid} />
 
         <View style={styles.card}>
           <View style={styles.rowGap}>
