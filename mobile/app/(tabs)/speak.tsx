@@ -123,7 +123,11 @@ export default function SpeakOrOrdersInboxScreen() {
   useSpeechRecognitionEvent('start', () => setIsListening(true));
   useSpeechRecognitionEvent('end', () => setIsListening(false));
   useSpeechRecognitionEvent('result', (event) => {
-    const text = event.results?.[0]?.transcript ?? '';
+    const text = Array.from(event.results ?? [])
+      .map((result) => result?.transcript?.trim() ?? '')
+      .filter(Boolean)
+      .join(' ')
+      .trim();
     if (!text) return;
     if (role === 'SHOPKEEPER') {
       setShopCmdText(text);
