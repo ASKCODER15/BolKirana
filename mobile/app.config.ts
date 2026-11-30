@@ -108,7 +108,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     name: isShopkeeper ? 'BolKirana Dukaan' : 'BolKirana',
     slug: 'bolkirana',
     scheme: isShopkeeper ? 'bolkirana-dukaan' : 'bolkirana',
-    version: '1.1.3',
+    version: '1.1.4',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
     icon: brandIcon,
@@ -133,7 +133,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       googleServicesFile: isShopkeeper
         ? './google-services.shopkeeper.json'
         : './google-services.customer.json',
-      versionCode: 6,
+      versionCode: 7,
       icon: brandIcon,
       adaptiveIcon: {
         foregroundImage: brandIcon,
