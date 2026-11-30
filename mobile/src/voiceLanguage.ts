@@ -89,3 +89,8 @@ export function getMultilingualProductTerms(fields: string[]): string[] {
   }
   return Array.from(terms).sort((a, b) => b.length - a.length);
 }
+
+export function getVoiceSynonymGroup(concept: string): string[] {
+  const key = concept.toLocaleLowerCase();
+  return SYNONYM_GROUPS.find((group) => group.some((term) => term.toLocaleLowerCase() === key)) ?? [concept];
+}
