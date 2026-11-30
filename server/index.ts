@@ -29,6 +29,7 @@ import {
   type ShopInsightsSnapshot,
 } from './nlp.js';
 import { registerProductRoutes } from './productRoutes.js';
+import { summarizeCompletedRevenue } from './revenue.js';
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:3000',
@@ -229,7 +230,10 @@ export function createApp(db: DatabaseSync) {
 
   function buildInsights(shopId: string): ShopInsightsSnapshot & {
     paidCompletedSalesPaise: number;
+    pendingVerificationSalesPaise: number;
     unpaidCompletedSalesPaise: number;
+    refundedCompletedSalesPaise: number;
+    unclassifiedCompletedSalesPaise: number;
     grossSalesDisclaimer: string;
     totalCustomers: number;
   } {
@@ -244,9 +248,7 @@ export function createApp(db: DatabaseSync) {
     const statusCounts: Record<string, number> = {};
     let todayOrdersCount = 0;
     let todayGrossSalesPaise = 0;
-    let monthlyGrossSalesPaise = 0;
-    let paidCompletedSalesPaise = 0;
-    let unpaidCompletedSalesPaise = 0;
+    const monthlyCompletedOrders: Array<{ status: string; created_at: string; total_paise: number; payment_status: string }> = [];
     const customerSet = new Set<string>();
 
     for (const o of allOrders) {
@@ -263,9 +265,7 @@ export function createApp(db: DatabaseSync) {
       if (status === 'COMPLETED') {
         if (createdAt.startsWith(todayPrefix)) todayGrossSalesPaise += totalPaise;
         if (createdAt.startsWith(monthPrefix)) {
-          monthlyGrossSalesPaise += totalPaise;
-          if (payStatus.includes('paid')) paidCompletedSalesPaise += totalPaise;
-          else unpaidCompletedSalesPaise += totalPaise;
+          monthlyCompletedOrders.push({ status, created_at: createdAt, total_paise: totalPaise, payment_status: payStatus });
         }
       }
     }
@@ -302,19 +302,24 @@ export function createApp(db: DatabaseSync) {
       `)
       .all(shopId) as Array<{ name: string; unit: string; unitsSold: number; revenuePaise: number }>;
 
+    const revenue = summarizeCompletedRevenue(monthlyCompletedOrders, monthPrefix);
+
     return {
       todayOrdersCount,
       statusCounts,
       todayGrossSalesPaise,
-      monthlyGrossSalesPaise,
-      paidCompletedSalesPaise,
-      unpaidCompletedSalesPaise,
+      monthlyGrossSalesPaise: revenue.gross,
+      paidCompletedSalesPaise: revenue.verifiedPaid,
+      pendingVerificationSalesPaise: revenue.pendingVerification,
+      unpaidCompletedSalesPaise: revenue.unpaid,
+      refundedCompletedSalesPaise: revenue.refunded,
+      unclassifiedCompletedSalesPaise: revenue.unclassified,
       recordedOutflowPaise: Number(expRow.total) || 0,
       lowStockProducts,
       topProducts: topRows,
       totalCustomers: customerSet.size,
       grossSalesDisclaimer:
-        'Gross sales count all completed orders (paid and unpaid). They are not net profit; item purchase cost and shop overheads are required for true margin.',
+        'Gross sales count completed order value before refunds and include paid and unpaid orders. Verified paid sales count only shopkeeper-confirmed payments; gross sales are not net profit.',
     };
   }
 

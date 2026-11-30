@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { formatPaise, formatLocalTime } from '../api';
 import { isFirebaseConfigured } from '../services/firebaseClient';
+import { summarizeCompletedRevenue } from '../../server/revenue.js';
 import { ParchiSerratedEdge } from './IndianPrimitives';
 import {
   getBackendModeLabel,
@@ -96,6 +97,8 @@ function statusBadgeClass(status: string): string {
 
 export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?: () => void }) {
   const [authReady, setAuthReady] = useState(false);
+  const [authRecoveryError, setAuthRecoveryError] = useState('');
+  const [retryAuthProfile, setRetryAuthProfile] = useState<() => void>(() => () => {});
   const [user, setUser] = useState<ProductUser | null>(null);
   const [myStore, setMyStore] = useState<LiveStore | null>(null);
 
@@ -172,10 +175,12 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
 
   // Subscribe auth session
   useEffect(() => {
-    return subscribeAuthSession(({ user: u, store: s, ready }) => {
+    return subscribeAuthSession(({ user: u, store: s, ready, recoveryError, retryProfile }) => {
       setUser(u);
       setMyStore(s);
       setAuthReady(ready);
+      setAuthRecoveryError(recoveryError || '');
+      setRetryAuthProfile(() => retryProfile || (() => {}));
       if (u?.deliveryAddress) setOrderAddress(u.deliveryAddress);
       if (s?.upiId) setStoreUpiDraft(s.upiId);
     });
@@ -445,8 +450,17 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
     return (
       <div className="prod-shell">
         <div className="prod-card" style={{ maxWidth: 460, margin: '4rem auto', textAlign: 'center' }}>
-          <RefreshCw size={22} className="spin-icon" />
-          <p style={{ marginTop: 8 }}>Loading BolKirana workspace…</p>
+          {authRecoveryError ? (
+            <>
+              <p role="alert" className="prod-error">{authRecoveryError}</p>
+              <button type="button" className="btn-primary" onClick={retryAuthProfile}>Retry profile loading</button>
+            </>
+          ) : (
+            <>
+              <RefreshCw size={22} className="spin-icon" />
+              <p style={{ marginTop: 8 }}>Loading BolKirana workspace…</p>
+            </>
+          )}
         </div>
       </div>
     );
@@ -870,9 +884,8 @@ export function ProductExperience({ onEnterOfflineDemo }: { onEnterOfflineDemo?:
     return ['COMPLETED', 'REJECTED', 'CANCELLED'].includes(o.status);
   });
 
-  const shopVerifiedSalesPaise = orders
-    .filter((o) => o.paymentStatus === 'VERIFIED_PAID')
-    .reduce((sum, o) => sum + o.totalPaise, 0);
+  const shopRevenue = summarizeCompletedRevenue(orders, new Date().toISOString().slice(0, 7));
+  const shopVerifiedSalesPaise = shopRevenue.verifiedPaid;
 
   return (
     <div className="prod-shell">

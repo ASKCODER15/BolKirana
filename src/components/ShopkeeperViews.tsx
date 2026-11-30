@@ -235,7 +235,7 @@ export function ShopkeeperDashboardView({
 
         <div className="dukaan-hero-photo">
           <img
-            src="/assets/kirana-hero.jpg"
+            src="/assets/kirana-hero.webp"
             alt={`${shop.name} digital dukaan counter`}
           />
           <div className="dukaan-photo-badge">
@@ -487,6 +487,18 @@ export function ShopkeeperDashboardView({
                 <strong className="tabular" style={{ fontSize: '1.1rem', color: 'var(--color-customer)' }}>
                   {formatPaise(insights.unpaidCompletedSalesPaise)}
                 </strong>
+              </div>
+              <div className="pipeline-cell">
+                <span className="kpi-label">Pending verification</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem' }}>{formatPaise(insights.pendingVerificationSalesPaise)}</strong>
+              </div>
+              <div className="pipeline-cell">
+                <span className="kpi-label">Refunded / reversed</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem' }}>{formatPaise(insights.refundedCompletedSalesPaise)}</strong>
+              </div>
+              <div className="pipeline-cell">
+                <span className="kpi-label">Unclassified</span>
+                <strong className="tabular" style={{ fontSize: '1.1rem' }}>{formatPaise(insights.unclassifiedCompletedSalesPaise)}</strong>
               </div>
               <div className="pipeline-cell">
                 <span className="kpi-label">Supplier outflow</span>
@@ -759,7 +771,14 @@ export function ShopkeeperOrdersView({
       <div className="ledger-list">
         {filtered.map((ord) => {
           const next = nextPrimaryAction(ord);
-          const isPaid = ord.payment_status.toLowerCase().includes('paid');
+          const paymentStatus = ord.payment_status.trim().toLowerCase();
+          const isPaid = [
+            'verified_paid',
+            'upi marked paid (demo)',
+            'cash paid (demo)',
+            'paid via upi (demo)',
+            'paid via cash (demo)',
+          ].includes(paymentStatus);
           return (
             <article key={ord.id} className="order-card">
               <div className="order-head">

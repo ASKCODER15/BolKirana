@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, Alert, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { TextInput } from './TextInput';
 import { Server, Wifi, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react-native';
 import { useBolKirana } from '../store';
 import { testBackendConnection, type ConnectionTestResult } from '../api';

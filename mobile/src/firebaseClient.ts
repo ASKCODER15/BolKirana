@@ -4,6 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
 import { initializeFirestore, getFirestore, type Firestore } from 'firebase/firestore';
+import { connectFunctionsEmulator, getFunctions, type Functions } from 'firebase/functions';
 
 export type BackendMode = 'firebase' | 'express';
 
@@ -24,6 +25,7 @@ const extra = (Constants.expoConfig?.extra ?? {}) as {
   backendMode?: BackendMode;
   firebase?: FirebaseExtraConfig;
   google?: GoogleSignInExtraConfig;
+  functionsEmulatorHost?: string;
 };
 
 const firebaseConfig = {
@@ -121,6 +123,8 @@ export const expoFileAuthStorage = {
 let appInstance: FirebaseApp | null = null;
 let authInstance: FirebaseAuth.Auth | null = null;
 let dbInstance: Firestore | null = null;
+let functionsInstance: Functions | null = null;
+let functionsEmulatorConnected = false;
 
 export function getMobileFirebaseApp(): FirebaseApp | null {
   if (!isMobileFirebaseReady) return null;
@@ -168,4 +172,16 @@ export function getMobileFirestore(): Firestore | null {
     }
   }
   return dbInstance;
+}
+
+export function getMobileFunctions(): Functions | null {
+  const app = getMobileFirebaseApp();
+  if (!app) return null;
+  if (!functionsInstance) functionsInstance = getFunctions(app, 'us-central1');
+  const emulatorHost = extra.functionsEmulatorHost;
+  if (typeof __DEV__ !== 'undefined' && __DEV__ && emulatorHost && !functionsEmulatorConnected) {
+    connectFunctionsEmulator(functionsInstance, emulatorHost, 5001);
+    functionsEmulatorConnected = true;
+  }
+  return functionsInstance;
 }

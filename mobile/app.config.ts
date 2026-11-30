@@ -118,6 +118,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       defaultRole: isShopkeeper ? 'SHOPKEEPER' : 'CUSTOMER',
       lockRole: true,
       backendMode,
+      functionsEmulatorHost: process.env.EXPO_PUBLIC_FIREBASE_FUNCTIONS_EMULATOR_HOST || '',
       apiUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000') : '',
       suggestedLanUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_LAN_API_URL || '') : '',
       allowLanCleartext,

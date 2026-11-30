@@ -173,7 +173,10 @@ export interface ShopInsights {
   todayGrossSalesPaise: number;
   monthlyGrossSalesPaise: number;
   paidCompletedSalesPaise: number;
+  pendingVerificationSalesPaise: number;
   unpaidCompletedSalesPaise: number;
+  refundedCompletedSalesPaise: number;
+  unclassifiedCompletedSalesPaise: number;
   recordedOutflowPaise: number;
   lowStockProducts: Array<{
     id: string;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Modal, ScrollView, View, Text, TextInput, Pressable, Alert, StyleSheet } from 'react-native';
+import { Modal, ScrollView, View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { TextInput } from './TextInput';
 import { X, CheckCircle2, ShieldCheck, AlertTriangle, Clock } from 'lucide-react-native';
 import { formatPaise, type Order } from '../api';
 import {
@@ -51,6 +52,19 @@ export function OrderWorkflowModal({
       setEvents(b.events);
     });
   }, [visible, order?.id, order?.revision_count]);
+
+  async function advanceFulfillment(nextStatus: string) {
+    if (!order || !authUser) return;
+    setBusy(true);
+    try {
+      await shopkeeperAdvanceMobileFulfillment(authUser, order, nextStatus);
+      onClose();
+    } catch (error) {
+      Alert.alert('Order was not updated', error instanceof Error ? error.message : 'Refresh the order and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (!order || !authUser) return null;
   const isShop = authUser.role === 'SHOPKEEPER';
@@ -301,7 +315,8 @@ export function OrderWorkflowModal({
                 {order.status === 'CONFIRMED' && (
                   <Pressable
                     style={[styles.btn, { backgroundColor: COLORS.shop }]}
-                    onPress={() => void shopkeeperAdvanceMobileFulfillment(authUser, order, 'PREPARING').then(onClose)}
+                    disabled={busy}
+                    onPress={() => void advanceFulfillment('PREPARING')}
                   >
                     <Text style={styles.btnText}>Start Packing</Text>
                   </Pressable>
@@ -309,7 +324,8 @@ export function OrderWorkflowModal({
                 {order.status === 'PREPARING' && (
                   <Pressable
                     style={[styles.btn, { backgroundColor: COLORS.shop }]}
-                    onPress={() => void shopkeeperAdvanceMobileFulfillment(authUser, order, 'READY_FOR_PICKUP').then(onClose)}
+                    disabled={busy}
+                    onPress={() => void advanceFulfillment('READY_FOR_PICKUP')}
                   >
                     <Text style={styles.btnText}>Mark Ready for Pickup / Dispatch</Text>
                   </Pressable>
@@ -317,7 +333,8 @@ export function OrderWorkflowModal({
                 {(order.status === 'READY_FOR_PICKUP' || order.status === 'OUT_FOR_DELIVERY') && (
                   <Pressable
                     style={[styles.btn, { backgroundColor: COLORS.customer }]}
-                    onPress={() => void shopkeeperAdvanceMobileFulfillment(authUser, order, 'COMPLETED').then(onClose)}
+                    disabled={busy}
+                    onPress={() => void advanceFulfillment('COMPLETED')}
                   >
                     <Text style={styles.btnText}>Complete Order</Text>
                   </Pressable>

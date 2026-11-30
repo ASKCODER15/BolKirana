@@ -254,7 +254,7 @@ export function CustomerHomeView({
 
           <div className="hero-media">
             <img
-              src="/assets/kirana-hero.jpg"
+              src="/assets/kirana-hero.webp"
               alt="Neighbourhood Indian kirana store counter with fresh staples"
               fetchPriority="high"
             />

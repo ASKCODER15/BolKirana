@@ -26,7 +26,8 @@ import {
   onSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from './firebaseClient';
+import { httpsCallable } from 'firebase/functions';
+import { getFirebaseAuth, getFirebaseDb, getFirebaseFunctions, isFirebaseConfigured } from './firebaseClient';
 import { splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from '../voiceLanguage';
 import {
   describeGoogleAuthError,
@@ -735,30 +736,68 @@ export async function signOutUserAccount(): Promise<void> {
 }
 
 export function subscribeAuthSession(
-  cb: (session: { user: ProductUser | null; store: LiveStore | null; ready: boolean }) => void
+  cb: (session: {
+    user: ProductUser | null;
+    store: LiveStore | null;
+    ready: boolean;
+    recoveryError?: string;
+    retryProfile?: () => void;
+  }) => void
 ): Unsubscribe {
   if (isFirebaseConfigured) {
     const auth = getFirebaseAuth()!;
     // Explicit local persistence keeps web sessions across reloads/restarts.
     void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
-    return onAuthStateChanged(auth, async (fbUser) => {
-      if (!fbUser) {
-        cb({ user: null, store: null, ready: true });
-        return;
-      }
+    let active = true;
+    let generation = 0;
+    let retryCurrentProfile = () => {};
+    const loadProfile = async (fbUser: FirebaseUser, expectedGeneration: number) => {
       try {
-        // A signed-in Google user with no Firestore profile stays signed out of the
-        // workspace until GOOGLE_SETUP completes; the Firebase session is kept alive.
-        const profile = await loadProfileForUid(fbUser.uid);
+        // A signed-in Google user without a profile remains available for GOOGLE_SETUP.
+        const profile = await withAuthTimeout(
+          loadProfileForUid(fbUser.uid),
+          15000,
+          'Your Firebase session is still active, but your profile could not be loaded. Check your connection and retry.'
+        );
+        if (!active || expectedGeneration !== generation) return;
         if (!profile) {
           cb({ user: null, store: null, ready: true });
           return;
         }
         cb({ user: { ...profile.user, uid: fbUser.uid }, store: profile.store, ready: true });
-      } catch {
-        cb({ user: null, store: null, ready: true });
+      } catch (error) {
+        if (!active || expectedGeneration !== generation) return;
+        cb({
+          user: null,
+          store: null,
+          ready: false,
+          recoveryError: error instanceof Error ? error.message : 'Could not load your profile. Check your connection and retry.',
+          retryProfile: retryCurrentProfile,
+        });
       }
+    };
+    retryCurrentProfile = () => {
+      const fbUser = auth.currentUser;
+      if (!active || !fbUser) return;
+      const nextGeneration = ++generation;
+      cb({ user: null, store: null, ready: false });
+      void loadProfile(fbUser, nextGeneration);
+    };
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      if (!fbUser) {
+        generation += 1;
+        if (active) cb({ user: null, store: null, ready: true });
+        return;
+      }
+      const currentGeneration = ++generation;
+      if (active) cb({ user: null, store: null, ready: false });
+      void loadProfile(fbUser, currentGeneration);
     });
+    return () => {
+      active = false;
+      generation += 1;
+      unsubscribe();
+    };
   }
 
   let active = true;
@@ -1308,6 +1347,15 @@ export async function shopkeeperAdvanceFulfillment(
   nextStatus: LiveOrderStatus
 ): Promise<void> {
   if (isFirebaseConfigured) {
+    if (nextStatus === 'COMPLETED') {
+      if (user.role !== 'SHOPKEEPER' || user.storeId !== order.storeId) {
+        throw new Error('You are not authorized to complete this store order.');
+      }
+      const functions = getFirebaseFunctions();
+      if (!functions) throw new Error('Firebase Functions is not initialized.');
+      await httpsCallable(functions, 'completeShopkeeperOrder')({ orderId: order.id });
+      return;
+    }
     const db = getFirebaseDb()!;
     const nowIso = new Date().toISOString();
     await updateDoc(doc(db, 'orders', order.id), {
@@ -1315,28 +1363,13 @@ export async function shopkeeperAdvanceFulfillment(
       updatedAt: nowIso,
     });
 
-    // On COMPLETED, deduct store product stock atomically
-    if (nextStatus === 'COMPLETED') {
-      for (const it of order.items) {
-        const pRef = doc(db, 'products', it.productId);
-        const pSnap = await getDoc(pRef);
-        if (pSnap.exists()) {
-          const curStock = Number(pSnap.data().stockQuantity || 0);
-          await updateDoc(pRef, {
-            stockQuantity: Math.max(0, Number((curStock - it.quantity).toFixed(2))),
-            updatedAt: nowIso,
-          });
-        }
-      }
-    }
-
     await addDoc(collection(db, 'order_events'), {
       orderId: order.id,
       actorId: user.uid,
       actorRole: 'SHOPKEEPER',
       customerId: order.customerId,
       storeOwnerId: user.uid,
-      eventType: nextStatus === 'COMPLETED' ? 'ORDER_COMPLETED' : 'STATUS_UPDATED',
+      eventType: 'STATUS_UPDATED',
       fromStatus: order.status,
       toStatus: nextStatus,
       note: `Order moved to ${nextStatus.replace(/_/g, ' ')}`,
@@ -1408,40 +1441,12 @@ export async function customerMarkUpiSent(user: ProductUser, order: LiveOrder, r
 
 export async function shopkeeperVerifyPayment(user: ProductUser, order: LiveOrder, reference = ''): Promise<void> {
   if (isFirebaseConfigured) {
-    const db = getFirebaseDb()!;
-    const nowIso = new Date().toISOString();
-    await updateDoc(doc(db, 'payments', order.id), {
-      paymentStatus: 'VERIFIED_PAID',
-      verifiedBy: user.uid,
-      verifiedAt: nowIso,
-      ...(reference.trim() ? { gatewayReference: reference.trim().slice(0, 80) } : {}),
-      updatedAt: nowIso,
-    });
-    await updateDoc(doc(db, 'orders', order.id), {
-      paymentStatus: 'VERIFIED_PAID',
-      updatedAt: nowIso,
-    });
-    await addDoc(collection(db, 'order_events'), {
-      orderId: order.id,
-      actorId: user.uid,
-      actorRole: 'SHOPKEEPER',
-      customerId: order.customerId,
-      storeOwnerId: user.uid,
-      eventType: 'PAYMENT_STATUS_CHANGED',
-      note: `Shopkeeper verified ${order.paymentMethod.replace(/_/g, ' ')} payment.`,
-      createdAt: nowIso,
-    });
-    await addDoc(collection(db, 'notifications'), {
-      recipientId: order.customerId,
-      senderId: user.uid,
-      orderId: order.id,
-      storeId: order.storeId,
-      title: `Payment verified for ${order.orderNumber}`,
-      body: `${order.shopName} confirmed receipt of your payment.`,
-      type: 'PAYMENT',
-      read: false,
-      createdAt: nowIso,
-    });
+    if (user.role !== 'SHOPKEEPER' || user.storeId !== order.storeId) {
+      throw new Error('You are not authorized to verify this store payment.');
+    }
+    const functions = getFirebaseFunctions();
+    if (!functions) throw new Error('Firebase Functions is not initialized.');
+    await httpsCallable(functions, 'verifyShopkeeperPayment')({ orderId: order.id, reference });
     return;
   }
   await localApi(`/api/v2/orders/${order.id}/payment/verify`, {

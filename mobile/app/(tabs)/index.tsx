@@ -1,9 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ScrollView,
   View,
   Text,
-  TextInput,
   Pressable,
   Image,
   Modal,
@@ -11,6 +10,7 @@ import {
   RefreshControl,
   StyleSheet,
 } from 'react-native';
+import { TextInput } from '../../src/components/TextInput';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { router } from 'expo-router';
 import {
@@ -35,6 +35,7 @@ import { useBolKirana } from '../../src/store';
 import { apiFetch, formatPaise, type FulfillmentType, type Order } from '../../src/api';
 import {
   createMobileFirebaseOrder,
+  makeMobileCheckoutKey,
   type MobileFirebaseOrder,
   type MobilePaymentMethod,
 } from '../../src/firebaseService';
@@ -164,6 +165,7 @@ function DisconnectedBanner({
 }
 
 export default function HomeOrCounterScreen() {
+  const checkoutKeyRef = useRef(makeMobileCheckoutKey('mob_basket'));
   const {
     firebaseReady,
     authUser,
@@ -270,11 +272,11 @@ export default function HomeOrCounterScreen() {
         {shopInsights && (
           <View style={styles.kpiRow}>
             <View style={[styles.kpiCard, { borderTopColor: COLORS.shop, borderTopWidth: 3 }]}>
-              <Text style={styles.kpiLabel}>Today Sales</Text>
+              <Text style={styles.kpiLabel}>Today Completed Gross</Text>
               <Text style={styles.kpiValue}>{formatPaise(shopInsights.todayGrossSalesPaise)}</Text>
             </View>
             <View style={[styles.kpiCard, { borderTopColor: COLORS.brass, borderTopWidth: 3 }]}>
-              <Text style={styles.kpiLabel}>Monthly Gross</Text>
+              <Text style={styles.kpiLabel}>Monthly Completed Gross</Text>
               <Text style={styles.kpiValue}>{formatPaise(shopInsights.monthlyGrossSalesPaise)}</Text>
             </View>
             <View style={[styles.kpiCard, { borderTopColor: COLORS.customer, borderTopWidth: 3 }]}>
@@ -282,6 +284,12 @@ export default function HomeOrCounterScreen() {
               <Text style={styles.kpiValue}>{pendingBadgeCount}</Text>
             </View>
           </View>
+        )}
+
+        {shopInsights && (
+          <Text style={styles.metaText}>
+            Completed gross this month {formatPaise(shopInsights.monthlyGrossSalesPaise)}: verified paid {formatPaise(shopInsights.paidCompletedSalesPaise ?? 0)} · pending verification {formatPaise(shopInsights.pendingVerificationSalesPaise ?? 0)} · unpaid {formatPaise(shopInsights.unpaidCompletedSalesPaise ?? 0)} · refunded {formatPaise(shopInsights.refundedCompletedSalesPaise ?? 0)} · unclassified {formatPaise(shopInsights.unclassifiedCompletedSalesPaise ?? 0)}.
+          </Text>
         )}
 
         {shopInsights && shopInsights.topProducts.length > 0 && (
@@ -394,8 +402,9 @@ export default function HomeOrCounterScreen() {
           paymentMethod: fbPayMethod,
           deliveryAddress: customer?.delivery_address || authUser.deliveryAddress || 'Neighbourhood Pickup',
           customerNote: '',
-          idempotencyKey: `mob_basket_${Date.now()}`,
+          idempotencyKey: checkoutKeyRef.current,
         });
+        checkoutKeyRef.current = makeMobileCheckoutKey('mob_basket');
         setCartItems([]);
         setBasketOpen(false);
         Alert.alert(
