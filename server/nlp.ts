@@ -1,5 +1,5 @@
 import { computeLineTotalPaise, formatPaiseInr, type FulfillmentType } from './db.js';
-import { normalizeVoiceDigits, splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from '../src/voiceLanguage.js';
+import { normalizeVoiceDigits, splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from './voiceLanguage.js';
 
 export const MAX_TRANSCRIPT_LENGTH = 500;
 export const MAX_PROPOSED_QUANTITY = 100;
