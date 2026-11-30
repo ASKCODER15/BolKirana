@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, type Functions } from 'firebase/functions';
 
 const firebaseConfig = {
@@ -22,6 +22,8 @@ let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
 let functionsInstance: Functions | null = null;
 let functionsEmulatorConnected = false;
+let authEmulatorConnected = false;
+let firestoreEmulatorConnected = false;
 
 export function getFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured) return null;
@@ -35,6 +37,11 @@ export function getFirebaseAuth(): Auth | null {
   const app = getFirebaseApp();
   if (!app) return null;
   if (!authInstance) authInstance = getAuth(app);
+  const emulatorHost = import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_HOST;
+  if (import.meta.env.DEV && emulatorHost && !authEmulatorConnected) {
+    connectAuthEmulator(authInstance, `http://${emulatorHost}:9099`, { disableWarnings: true });
+    authEmulatorConnected = true;
+  }
   return authInstance;
 }
 
@@ -42,6 +49,11 @@ export function getFirebaseDb(): Firestore | null {
   const app = getFirebaseApp();
   if (!app) return null;
   if (!dbInstance) dbInstance = getFirestore(app);
+  const emulatorHost = import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST;
+  if (import.meta.env.DEV && emulatorHost && !firestoreEmulatorConnected) {
+    connectFirestoreEmulator(dbInstance, emulatorHost, 8080);
+    firestoreEmulatorConnected = true;
+  }
   return dbInstance;
 }
 

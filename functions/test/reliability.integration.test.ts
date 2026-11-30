@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
 import { initializeApp as initializeAdminApp, getApps as getAdminApps, deleteApp as deleteAdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
-import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { getFirestore as getAdminFirestore, Timestamp } from 'firebase-admin/firestore';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, terminate, updateDoc, writeBatch } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
+import { expireReservationOrder } from '../src/reservationLifecycle.js';
 
 const projectId = 'demo-bolkirana-test';
 if (getAdminApps().length === 0) initializeAdminApp({ projectId });
@@ -38,7 +39,7 @@ async function createIdentity(role: Role, storeId = '') {
   await adminAuth.createUser({ uid, email, password });
   await adminDb.doc(`users/${uid}`).set({ uid, role, storeId, email, displayName: uid, phone: '' });
   if (role === 'SHOPKEEPER') {
-    await adminDb.doc(`stores/${storeId}`).set({ ownerId: uid, name: storeId, createdAt: new Date().toISOString() });
+    await adminDb.doc(`stores/${storeId}`).set({ ownerId: uid, name: storeId, upiId: 'test@upi', deliveryEnabled: true, createdAt: new Date().toISOString() });
   }
 
   const app = initializeApp({ apiKey: 'demo-api-key', authDomain: 'localhost', projectId }, unique('client'));
@@ -59,6 +60,7 @@ async function seedOrder({
   customerId,
   status = 'READY_FOR_PICKUP',
   paymentStatus = 'UNPAID',
+  paymentMethod = 'UPI',
   quantity = 2,
   stock = 5,
   reserved = 1,
@@ -72,6 +74,7 @@ async function seedOrder({
   customerId: string;
   status?: string;
   paymentStatus?: string;
+  paymentMethod?: string;
   quantity?: number;
   stock?: number;
   reserved?: number;
@@ -101,7 +104,7 @@ async function seedOrder({
     storeOwnerId: ownerId,
     shopName: storeId,
     status,
-    paymentMethod: 'UPI',
+    paymentMethod,
     paymentStatus,
     items: [{ productId, productNameSnapshot: 'Test rice', unitSnapshot: 'kg', quantity, unitPricePaiseSnapshot: 600, lineTotalPaise: 600 * quantity }],
     totalPaise: orderTotalPaise,
@@ -114,7 +117,7 @@ async function seedOrder({
     customerId,
     storeId,
     storeOwnerId: ownerId,
-    paymentMethod: 'UPI',
+    paymentMethod,
     expectedAmountPaise,
     paymentStatus,
     verifiedBy: null,
@@ -139,6 +142,17 @@ function verifyPayment(client: Awaited<ReturnType<typeof createIdentity>>, order
   )({ orderId, reference: 'TEST-REF' });
 }
 
+function createCheckout(client: Awaited<ReturnType<typeof createIdentity>>, data: Record<string, unknown>) {
+  return httpsCallable<Record<string, unknown>, { orderId: string; orderNumber: string; totalPaise: number; subtotalPaise: number; deliveryChargePaise: number; status: string; recovered: boolean }>(
+    client.functions,
+    'createCustomerCheckout'
+  )(data);
+}
+
+function call(client: Awaited<ReturnType<typeof createIdentity>>, name: string, data: Record<string, unknown>) {
+  return httpsCallable<Record<string, unknown>, Record<string, unknown>>(client.functions, name)(data);
+}
+
 async function read(path: string) {
   const snapshot = await adminDb.doc(path).get();
   assert.ok(snapshot.exists, `expected ${path} to exist`);
@@ -152,103 +166,127 @@ test('Firestore rules and callable reliability operations', { timeout: 120_000 }
   const shopB = await createIdentity('SHOPKEEPER', storeBId);
   const customer = await createIdentity('CUSTOMER');
 
-  await t.test('customer checkout batch is allowed for COD and pickup UPI while preserving unpaid status', async () => {
+  await t.test('trusted checkout calculates authoritative totals and reserves stock for supported payment methods', async () => {
     const productId = unique('checkout_product');
     const now = new Date().toISOString();
     await adminDb.doc(`products/${productId}`).set({
-      ownerId: shopA.uid,
-      storeId: storeAId,
-      name: 'Test rice',
-      unit: 'kg',
-      pricePaise: 600,
-      stockQuantity: 5,
-      reservedQuantity: 0,
-      isAvailable: true,
-      createdAt: now,
-      updatedAt: now,
+      ownerId: shopA.uid, storeId: storeAId, name: 'Test rice', unit: 'kg', pricePaise: 600,
+      stockQuantity: 20, reservedQuantity: 0, isAvailable: true, createdAt: now, updatedAt: now,
     });
-
     for (const [paymentMethod, fulfillmentType] of [
-      ['CASH_ON_DELIVERY', 'DELIVERY'],
-      ['PAY_AT_PICKUP', 'PICKUP'],
-      ['UPI', 'PICKUP'],
-      ['UDHAAR', 'PICKUP'],
+      ['CASH_ON_DELIVERY', 'DELIVERY'], ['PAY_AT_PICKUP', 'PICKUP'], ['UPI', 'PICKUP'], ['UDHAAR', 'PICKUP'],
     ]) {
-      const orderId = unique('checkout');
-      const order = {
-        orderNumber: orderId,
-        customerId: customer.uid,
-        storeId: storeAId,
-        storeOwnerId: shopA.uid,
-        shopName: storeAId,
-        customerName: customer.uid,
-        customerPhone: '',
-        deliveryAddress: 'Neighbourhood Pickup',
-        fulfillmentType,
-        status: 'PENDING_STORE_REVIEW',
-        paymentMethod,
-        paymentStatus: 'UNPAID',
-        items: [{ productId, productNameSnapshot: 'Test rice', unitSnapshot: 'kg', quantity: 1, unitPricePaiseSnapshot: 600, lineTotalPaise: 600 }],
-        subtotalPaise: 600,
-        deliveryChargePaise: fulfillmentType === 'DELIVERY' ? 2000 : 0,
-        totalPaise: fulfillmentType === 'DELIVERY' ? 2600 : 600,
-        customerNote: '',
-        proposalNote: '',
-        rejectionReason: '',
-        revisionCount: 0,
-        createdAt: now,
-        updatedAt: now,
-      };
-      const batch = writeBatch(customer.db);
-      batch.set(doc(customer.db, 'orders', orderId), order);
-      batch.set(doc(customer.db, 'payments', orderId), {
-        orderId,
-        customerId: customer.uid,
-        storeId: storeAId,
-        storeOwnerId: shopA.uid,
-        paymentMethod,
-        expectedAmountPaise: order.totalPaise,
-        paymentStatus: 'UNPAID',
-        upiId: '',
-        gatewayReference: '',
-        customerMarkedSentAt: null,
-        verifiedBy: null,
-        verifiedAt: null,
-        refundStatus: 'NONE',
-        createdAt: now,
-        updatedAt: now,
+      const result = await createCheckout(customer, {
+        storeId: storeAId, items: [{ productId, quantity: 1 }], fulfillmentType, paymentMethod,
+        deliveryAddress: fulfillmentType === 'DELIVERY' ? 'Test address' : '',
+        customerNote: '', idempotencyKey: unique('checkout_attempt'),
+        pricePaise: 1, totalPaise: 1,
       });
-      batch.set(doc(customer.db, 'order_events', `${orderId}_created`), {
-        orderId,
-        actorId: customer.uid,
-        actorRole: 'CUSTOMER',
-        customerId: customer.uid,
-        storeOwnerId: shopA.uid,
-        eventType: 'ORDER_CREATED',
-        toStatus: 'PENDING_STORE_REVIEW',
-        note: `Order ${orderId} sent for store review.`,
-        createdAt: now,
-      });
-      batch.set(doc(customer.db, 'notifications', `${orderId}_new_order`), {
-        recipientId: shopA.uid,
-        senderId: customer.uid,
-        orderId,
-        storeId: storeAId,
-        title: `New order ${orderId}`,
-        body: 'Customer requested 1 item(s). Review & send receipt.',
-        type: 'NEW_ORDER',
-        read: false,
-        createdAt: now,
-      });
-
-      await batch.commit();
-      assert.equal((await getDoc(doc(customer.db, 'orders', orderId))).data()?.status, 'PENDING_STORE_REVIEW');
-      assert.equal((await getDoc(doc(customer.db, 'payments', orderId))).data()?.paymentStatus, 'UNPAID');
-      assert.equal((await getDoc(doc(shopA.db, 'orders', orderId))).exists(), true);
-      assert.equal((await getDoc(doc(shopA.db, 'notifications', `${orderId}_new_order`))).exists(), true);
+      const order = await read(`orders/${result.data.orderId}`);
+      assert.equal(order.status, 'PENDING_STORE_REVIEW');
+      assert.equal(order.paymentStatus, 'UNPAID');
+      assert.equal(order.items[0].unitPricePaiseSnapshot, 600);
+      assert.equal(order.subtotalPaise, 600);
+      assert.equal(order.deliveryChargePaise, fulfillmentType === 'DELIVERY' ? 2000 : 0);
+      assert.equal(result.data.totalPaise, fulfillmentType === 'DELIVERY' ? 2600 : 600);
+      assert.equal((await read(`payments/${result.data.orderId}`)).paymentStatus, 'UNPAID');
+      assert.equal((await read(`inventory_reservations/${result.data.orderId}_${productId}`)).status, 'ACTIVE');
     }
+    assert.equal((await read(`products/${productId}`)).reservedQuantity, 4);
   });
 
+  await t.test('checkout retry is idempotent and concurrent checkouts cannot oversell', async () => {
+    const now = new Date().toISOString();
+    const productId = unique('concurrent_product');
+    await adminDb.doc(`products/${productId}`).set({
+      ownerId: shopA.uid, storeId: storeAId, name: 'One item', unit: 'each', pricePaise: 100,
+      stockQuantity: 1, reservedQuantity: 0, isAvailable: true, createdAt: now, updatedAt: now,
+    });
+    const key = unique('stable_attempt');
+    const payload = { storeId: storeAId, items: [{ productId, quantity: 1 }], fulfillmentType: 'PICKUP', paymentMethod: 'PAY_AT_PICKUP', deliveryAddress: '', customerNote: '', idempotencyKey: key };
+    const [first, retry] = await Promise.all([createCheckout(customer, payload), createCheckout(customer, payload)]);
+    assert.equal(first.data.orderId, retry.data.orderId);
+    const raceProductId = unique('race_product');
+    await adminDb.doc(`products/${raceProductId}`).set({
+      ownerId: shopA.uid, storeId: storeAId, name: 'One race item', unit: 'each', pricePaise: 100,
+      stockQuantity: 1, reservedQuantity: 0, isAvailable: true, createdAt: now, updatedAt: now,
+    });
+    const racePayload = { ...payload, items: [{ productId: raceProductId, quantity: 1 }] };
+    const attemptA = createCheckout(customer, { ...racePayload, idempotencyKey: unique('race_a') });
+    const attemptB = createCheckout(customer, { ...racePayload, idempotencyKey: unique('race_b') });
+    const results = await Promise.allSettled([attemptA, attemptB]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal((await read(`products/${raceProductId}`)).reservedQuantity, 1);
+  });
+
+  await t.test('reservation follows review, confirmation, fulfillment and completion atomically', async () => {
+    const now = new Date().toISOString();
+    const productId = unique('lifecycle_product');
+    await adminDb.doc(`products/${productId}`).set({
+      ownerId: shopA.uid, storeId: storeAId, name: 'Lifecycle item', unit: 'each', pricePaise: 250,
+      stockQuantity: 4, reservedQuantity: 0, isAvailable: true, createdAt: now, updatedAt: now,
+    });
+    const checkoutResult = await createCheckout(customer, {
+      storeId: storeAId, items: [{ productId, quantity: 2 }], fulfillmentType: 'PICKUP',
+      paymentMethod: 'PAY_AT_PICKUP', deliveryAddress: '', customerNote: '', idempotencyKey: unique('lifecycle'),
+    });
+    const { orderId } = checkoutResult.data;
+    assert.equal((await read(`products/${productId}`)).reservedQuantity, 2);
+    await call(shopA, 'proposeShopkeeperOrder', {
+      orderId, mode: 'ACCEPT_AS_REQUESTED', items: [{ productId, quantity: 2 }], deliveryChargePaise: 0, note: 'Ready to confirm',
+    });
+    assert.equal((await read(`orders/${orderId}`)).status, 'AWAITING_CUSTOMER_CONFIRMATION');
+    await call(customer, 'transitionCustomerOrder', { orderId, responseType: 'CONFIRM_ORDER' });
+    assert.equal((await read(`orders/${orderId}`)).reservationExpiresAt, null);
+    await call(shopA, 'advanceShopkeeperOrder', { orderId, fromStatus: 'CONFIRMED', status: 'PREPARING' });
+    await call(shopA, 'advanceShopkeeperOrder', { orderId, fromStatus: 'PREPARING', status: 'READY_FOR_PICKUP' });
+    const completion = await complete(shopA, orderId);
+    assert.equal(completion.data.completed, true);
+    assert.equal((await read(`products/${productId}`)).stockQuantity, 2);
+    assert.equal((await read(`products/${productId}`)).reservedQuantity, 0);
+    assert.equal((await read(`inventory_reservations/${orderId}_${productId}`)).status, 'CONSUMED');
+    assert.equal((await read(`orders/${orderId}`)).status, 'COMPLETED');
+    assert.equal((await complete(shopA, orderId)).data.alreadyCompleted, true);
+    assert.equal((await read(`products/${productId}`)).stockQuantity, 2);
+  });
+
+  await t.test('shopkeeper rejection releases inventory reservation exactly once', async () => {
+    const now = new Date().toISOString();
+    const productId = unique('reject_product');
+    await adminDb.doc(`products/${productId}`).set({
+      ownerId: shopA.uid, storeId: storeAId, name: 'Rejected item', unit: 'each', pricePaise: 150,
+      stockQuantity: 3, reservedQuantity: 0, isAvailable: true, createdAt: now, updatedAt: now,
+    });
+    const { data } = await createCheckout(customer, {
+      storeId: storeAId, items: [{ productId, quantity: 2 }], fulfillmentType: 'PICKUP',
+      paymentMethod: 'PAY_AT_PICKUP', deliveryAddress: '', customerNote: '', idempotencyKey: unique('reject'),
+    });
+    await call(shopA, 'rejectShopkeeperOrder', { orderId: data.orderId, reason: 'Stock issue' });
+    const repeat = await call(shopA, 'rejectShopkeeperOrder', { orderId: data.orderId, reason: 'Repeated request' });
+    assert.equal(repeat.data.alreadyApplied, true);
+    assert.equal((await read(`orders/${data.orderId}`)).status, 'REJECTED');
+    assert.equal((await read(`products/${productId}`)).reservedQuantity, 0);
+    assert.equal((await read(`inventory_reservations/${data.orderId}_${productId}`)).status, 'RELEASED');
+  });
+
+  await t.test('expired unconfirmed orders release stock and cancel exactly once', async () => {
+    const now = new Date().toISOString();
+    const productId = unique('expiry_product');
+    await adminDb.doc(`products/${productId}`).set({
+      ownerId: shopA.uid, storeId: storeAId, name: 'Expiry item', unit: 'each', pricePaise: 120,
+      stockQuantity: 2, reservedQuantity: 0, isAvailable: true, createdAt: now, updatedAt: now,
+    });
+    const { data } = await createCheckout(customer, {
+      storeId: storeAId, items: [{ productId, quantity: 1 }], fulfillmentType: 'PICKUP',
+      paymentMethod: 'PAY_AT_PICKUP', deliveryAddress: '', customerNote: '', idempotencyKey: unique('expiry'),
+    });
+    await adminDb.doc(`orders/${data.orderId}`).update({ reservationExpiresAt: Timestamp.fromMillis(Date.now() - 1) });
+    assert.equal(await expireReservationOrder(adminDb, data.orderId), true);
+    assert.equal(await expireReservationOrder(adminDb, data.orderId), false);
+    assert.equal((await read(`orders/${data.orderId}`)).status, 'CANCELLED');
+    assert.equal((await read(`products/${productId}`)).reservedQuantity, 0);
+    assert.equal((await read(`inventory_reservations/${data.orderId}_${productId}`)).status, 'RELEASED');
+  });
   await t.test('checkout rules reject missing payment mirrors and forged store ownership', async () => {
     const now = new Date().toISOString();
     await assert.rejects(
@@ -407,6 +445,27 @@ test('Firestore rules and callable reliability operations', { timeout: 120_000 }
     await assert.rejects(verifyPayment(shopA, foreignPayment.orderId), (error: { code?: string }) => error.code === 'functions/permission-denied');
   });
 
+  await t.test('UPI cannot be reported or verified before the customer accepts the final receipt', async () => {
+    const pending = await seedOrder({ ownerId: shopA.uid, storeId: storeAId, customerId: customer.uid, status: 'PENDING_STORE_REVIEW' });
+    await assert.rejects(call(customer, 'markCustomerUpiSent', { orderId: pending.orderId, reference: 'EARLY-TEST' }),
+      (error: { code?: string }) => error.code === 'functions/failed-precondition');
+    await assert.rejects(verifyPayment(shopA, pending.orderId),
+      (error: { code?: string }) => error.code === 'functions/failed-precondition');
+    assert.equal((await read(`orders/${pending.orderId}`)).paymentStatus, 'UNPAID');
+    assert.equal((await read(`payments/${pending.orderId}`)).paymentStatus, 'UNPAID');
+
+    const alreadyReported = await seedOrder({ ownerId: shopA.uid, storeId: storeAId, customerId: customer.uid, status: 'PENDING_STORE_REVIEW', paymentStatus: 'PENDING_VERIFICATION' });
+    await assert.rejects(call(shopA, 'proposeShopkeeperOrder', {
+      orderId: alreadyReported.orderId, mode: 'REVISE', items: [{ productId: alreadyReported.productId, quantity: 2 }], note: 'test',
+    }), (error: { code?: string }) => error.code === 'functions/failed-precondition');
+    assert.equal((await read(`orders/${alreadyReported.orderId}`)).totalPaise, 1200);
+
+    const udhaar = await seedOrder({ ownerId: shopA.uid, storeId: storeAId, customerId: customer.uid, status: 'COMPLETED', paymentMethod: 'UDHAAR' });
+    await assert.rejects(verifyPayment(shopA, udhaar.orderId),
+      (error: { code?: string }) => error.code === 'functions/failed-precondition');
+    assert.equal((await read(`payments/${udhaar.orderId}`)).paymentStatus, 'UNPAID');
+  });
+
   await t.test('rules require payment mirror writes and reject client-side verification', async () => {
     const { orderId } = await seedOrder({ ownerId: shopA.uid, storeId: storeAId, customerId: customer.uid });
     await assert.rejects(updateDoc(doc(shopA.db, 'orders', orderId), { paymentStatus: 'VERIFIED_PAID' }));
@@ -427,7 +486,20 @@ test('Firestore rules and callable reliability operations', { timeout: 120_000 }
     validMirror.update(doc(customer.db, 'payments', orderId), {
       paymentStatus: 'PENDING_VERIFICATION', gatewayReference: 'UPI-LOCAL', customerMarkedSentAt: new Date().toISOString(),
     });
-    await validMirror.commit();
+    await assert.rejects(validMirror.commit());
+    await call(customer, 'markCustomerUpiSent', { orderId, reference: 'UPI-LOCAL' });
     assert.equal((await getDoc(doc(customer.db, 'orders', orderId))).data()?.paymentStatus, 'PENDING_VERIFICATION');
+    assert.equal((await read(`payments/${orderId}`)).paymentStatus, 'PENDING_VERIFICATION');
+  });
+
+  await t.test('legacy products without reservedQuantity remain editable without allowing clients to set it', async () => {
+    const productId = unique('legacy_product');
+    await adminDb.doc(`products/${productId}`).set({
+      ownerId: shopA.uid, storeId: storeAId, name: 'Legacy rice', unit: 'kg', pricePaise: 500,
+      stockQuantity: 5, isAvailable: true,
+    });
+    await updateDoc(doc(shopA.db, 'products', productId), { stockQuantity: 4 });
+    assert.equal((await read(`products/${productId}`)).stockQuantity, 4);
+    await assert.rejects(updateDoc(doc(shopA.db, 'products', productId), { reservedQuantity: 0 }));
   });
 });

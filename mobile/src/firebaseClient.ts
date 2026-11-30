@@ -3,7 +3,8 @@ import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
-import { initializeFirestore, getFirestore, type Firestore } from 'firebase/firestore';
+import { connectAuthEmulator } from 'firebase/auth';
+import { connectFirestoreEmulator, initializeFirestore, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, type Functions } from 'firebase/functions';
 
 export type BackendMode = 'firebase' | 'express';
@@ -26,6 +27,8 @@ const extra = (Constants.expoConfig?.extra ?? {}) as {
   firebase?: FirebaseExtraConfig;
   google?: GoogleSignInExtraConfig;
   functionsEmulatorHost?: string;
+  authEmulatorHost?: string;
+  firestoreEmulatorHost?: string;
 };
 
 const firebaseConfig = {
@@ -125,6 +128,8 @@ let authInstance: FirebaseAuth.Auth | null = null;
 let dbInstance: Firestore | null = null;
 let functionsInstance: Functions | null = null;
 let functionsEmulatorConnected = false;
+let authEmulatorConnected = false;
+let firestoreEmulatorConnected = false;
 
 export function getMobileFirebaseApp(): FirebaseApp | null {
   if (!isMobileFirebaseReady) return null;
@@ -156,6 +161,11 @@ export function getMobileAuth(): FirebaseAuth.Auth | null {
       authInstance = FirebaseAuth.getAuth(app);
     }
   }
+  const authHost = extra.authEmulatorHost;
+  if (typeof __DEV__ !== 'undefined' && __DEV__ && authHost && !authEmulatorConnected) {
+    connectAuthEmulator(authInstance, `http://${authHost}:9099`, { disableWarnings: true });
+    authEmulatorConnected = true;
+  }
   return authInstance;
 }
 
@@ -170,6 +180,11 @@ export function getMobileFirestore(): Firestore | null {
     } catch {
       dbInstance = getFirestore(app);
     }
+  }
+  const firestoreHost = extra.firestoreEmulatorHost;
+  if (typeof __DEV__ !== 'undefined' && __DEV__ && firestoreHost && !firestoreEmulatorConnected) {
+    connectFirestoreEmulator(dbInstance, firestoreHost, 8080);
+    firestoreEmulatorConnected = true;
   }
   return dbInstance;
 }

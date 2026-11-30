@@ -7,6 +7,7 @@ import { apiFetch, formatPaise, type Order, type Product } from '../../src/api';
 import {
   addMobileFirebaseProduct,
   updateMobileFirebaseProduct,
+  customerReplyMobileReceipt,
   type MobileFirebaseOrder,
 } from '../../src/firebaseService';
 import { OrderWorkflowModal } from '../../src/components/OrderWorkflowModal';
@@ -271,12 +272,21 @@ export default function OrdersOrStockScreen() {
         text: 'Cancel Order',
         style: 'destructive',
         onPress: async () => {
-          await apiFetch(apiUrl, `/api/orders/${orderId}/status`, {
-            method: 'PATCH',
-            role: 'CUSTOMER',
-            body: JSON.stringify({ status: 'CANCELLED', note: 'Cancelled on mobile app' }),
-          });
-          await refreshAll();
+          try {
+            if (firebaseReady && authUser) {
+              const firebaseOrder = firebaseOrders.find((order) => order.id === orderId);
+              if (!firebaseOrder) throw new Error('Order is still syncing. Refresh and try again.');
+              await customerReplyMobileReceipt(authUser, firebaseOrder, 'CANCEL_ORDER', 'Cancelled in the mobile app.');
+            } else {
+              await apiFetch(apiUrl, `/api/orders/${orderId}/status`, {
+                method: 'PATCH', role: 'CUSTOMER',
+                body: JSON.stringify({ status: 'CANCELLED', note: 'Cancelled on mobile app' }),
+              });
+            }
+            await refreshAll();
+          } catch (error) {
+            Alert.alert('Could not cancel order', error instanceof Error ? error.message : 'Please retry.');
+          }
         },
       },
     ]);
@@ -315,7 +325,7 @@ export default function OrdersOrStockScreen() {
             <View style={[styles.rowBetween, { marginTop: 8 }]}>
               <Text style={styles.priceText}>{formatPaise(ord.total_paise)}</Text>
               <View style={styles.rowGap}>
-                {ord.status === 'PENDING' && (
+                {(['PENDING', 'PENDING_STORE_REVIEW', 'AWAITING_CUSTOMER_CONFIRMATION', 'PROPOSAL_SENT'].includes(ord.status)) && (
                   <Pressable style={styles.cancelBtn} onPress={() => void cancelOrder(ord.id, ord.order_number)}>
                     <Text style={{ color: COLORS.danger, fontSize: 12, fontWeight: '700' }}>Cancel</Text>
                   </Pressable>

@@ -19,6 +19,18 @@ import {
 import type { MobileAuthProfile } from '../firebaseAuth';
 import { COLORS, RADIUS, SPACING } from '../theme';
 
+const UPI_PAYMENT_STATUSES = ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'COMPLETED'];
+
+function canCustomerReportUpi(order: MobileFirebaseOrder): boolean {
+  return order.payment_method === 'UPI' && UPI_PAYMENT_STATUSES.includes(order.status);
+}
+
+function canShopkeeperVerifyPayment(order: MobileFirebaseOrder): boolean {
+  if (order.payment_method === 'UPI') return UPI_PAYMENT_STATUSES.includes(order.status);
+  if (order.payment_method === 'PAY_AT_PICKUP') return ['READY_FOR_PICKUP', 'COMPLETED'].includes(order.status);
+  return order.payment_method === 'CASH_ON_DELIVERY' && order.status === 'COMPLETED';
+}
+
 export function OrderWorkflowModal({
   visible,
   order,
@@ -350,7 +362,7 @@ export function OrderWorkflowModal({
                 </Text>
                 <Text style={styles.payBadge}>{payStatus.replace(/_/g, ' ')}</Text>
               </View>
-              {!isShop && order.payment_method === 'UPI' && payStatus === 'UNPAID' && (
+              {!isShop && order.payment_method === 'UPI' && payStatus === 'UNPAID' && canCustomerReportUpi(order) && (
                 <>
                   <Text style={styles.meta}>
                     Store UPI ID: {payment?.upiId || 'Ask shopkeeper'} · Amount: {formatPaise(order.total_paise)}
@@ -378,7 +390,10 @@ export function OrderWorkflowModal({
                   </Pressable>
                 </>
               )}
-              {isShop && payStatus !== 'VERIFIED_PAID' && order.status !== 'CANCELLED' && order.status !== 'REJECTED' && (
+              {!isShop && order.payment_method === 'UPI' && payStatus === 'UNPAID' && !canCustomerReportUpi(order) && (
+                <Text style={styles.meta}>Wait for the store receipt, then accept the final total before sending UPI.</Text>
+              )}
+              {isShop && payStatus !== 'VERIFIED_PAID' && canShopkeeperVerifyPayment(order) && (
                 <Pressable
                   style={[styles.btn, { backgroundColor: COLORS.shop }]}
                   disabled={busy}
@@ -387,6 +402,8 @@ export function OrderWorkflowModal({
                     try {
                       await shopkeeperVerifyMobilePayment(authUser, order, payment?.gatewayReference || '');
                       Alert.alert('Payment Verified', 'Payment recorded as VERIFIED PAID.');
+                    } catch (error) {
+                      Alert.alert('Payment was not verified', error instanceof Error ? error.message : 'Refresh the order and try again.');
                     } finally {
                       setBusy(false);
                     }
@@ -397,6 +414,17 @@ export function OrderWorkflowModal({
                     {order.payment_method === 'UPI' ? 'Verify UPI Payment Received' : 'Mark Cash Collected'}
                   </Text>
                 </Pressable>
+              )}
+              {isShop && payStatus !== 'VERIFIED_PAID' && !canShopkeeperVerifyPayment(order) && (
+                <Text style={styles.meta}>
+                  {order.payment_method === 'UDHAAR'
+                    ? 'Udhaar is store credit; do not mark it as collected in the order payment flow.'
+                    : ['PENDING_STORE_REVIEW', 'PROPOSAL_SENT', 'AWAITING_CUSTOMER_CONFIRMATION'].includes(order.status)
+                      ? 'Payment can be verified after the customer accepts the final receipt.'
+                      : order.payment_method === 'CASH_ON_DELIVERY'
+                        ? 'Mark cash collected after delivery is complete.'
+                        : 'Mark cash collected when the customer picks up the order.'}
+                </Text>
               )}
             </View>
 

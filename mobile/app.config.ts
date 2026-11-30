@@ -119,6 +119,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       lockRole: true,
       backendMode,
       functionsEmulatorHost: process.env.EXPO_PUBLIC_FIREBASE_FUNCTIONS_EMULATOR_HOST || '',
+      authEmulatorHost: process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST || '',
+      firestoreEmulatorHost: process.env.EXPO_PUBLIC_FIREBASE_FIRESTORE_EMULATOR_HOST || '',
       apiUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000') : '',
       suggestedLanUrl: backendMode === 'express' ? (process.env.EXPO_PUBLIC_LAN_API_URL || '') : '',
       allowLanCleartext,

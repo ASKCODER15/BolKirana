@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import { File, Paths } from 'expo-file-system';
 import { summarizeCompletedRevenue } from '../../server/revenue';
 import Constants from 'expo-constants';
 import {
@@ -172,6 +173,8 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [shopProducts, setShopProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartEntry[]>([]);
+  const cartHydratedKeyRef = useRef('');
+  const skipCartPersistRef = useRef(false);
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
   const [shopOrders, setShopOrders] = useState<Order[]>([]);
   const [firebaseOrders, setFirebaseOrders] = useState<MobileFirebaseOrder[]>([]);
@@ -233,6 +236,51 @@ export function BolKiranaProvider({ children }: { children: React.ReactNode }) {
     if (!isMobileFirebaseReady || !authUser || !selectedShopId) return;
     return subscribeMobileProducts(selectedShopId, setProducts);
   }, [authUser, selectedShopId]);
+
+  // Keep only product IDs and quantities on device so a checkout whose server
+  // response was interrupted can be safely retried after an app restart.
+  useEffect(() => {
+    if (!isMobileFirebaseReady || !authUser || authUser.role !== 'CUSTOMER' || !selectedShopId || products.length === 0) return;
+    const ownerKey = `${authUser.uid}:${selectedShopId}`;
+    if (cartHydratedKeyRef.current === ownerKey) return;
+    const file = new File(Paths.document, 'bolkirana-customer-cart.json');
+    try {
+      if (file.exists) {
+        const saved = JSON.parse(file.textSync()) as { ownerKey?: string; items?: Array<{ productId: string; quantity: number }> };
+        if (saved.ownerKey === ownerKey && Array.isArray(saved.items)) {
+          const restored = saved.items.flatMap((entry) => {
+            const product = products.find((item) => item.id === entry.productId);
+            return product && Number.isFinite(entry.quantity) && entry.quantity > 0
+              ? [{ product, quantity: Math.min(entry.quantity, product.available_quantity) }]
+              : [];
+          }).filter((entry) => entry.quantity > 0);
+          if (restored.length > 0) skipCartPersistRef.current = true;
+          setCart(restored);
+        }
+      }
+    } catch {
+      // An unreadable local cart is ignored; Firebase remains the source of truth.
+    }
+    cartHydratedKeyRef.current = ownerKey;
+  }, [authUser, selectedShopId, products]);
+
+  useEffect(() => {
+    if (!isMobileFirebaseReady || !authUser || authUser.role !== 'CUSTOMER' || !selectedShopId) return;
+    const ownerKey = `${authUser.uid}:${selectedShopId}`;
+    if (cartHydratedKeyRef.current !== ownerKey) return;
+    if (skipCartPersistRef.current) { skipCartPersistRef.current = false; return; }
+    const file = new File(Paths.document, 'bolkirana-customer-cart.json');
+    try {
+      if (!cart.length) {
+        if (file.exists) file.delete();
+        return;
+      }
+      if (!file.exists) file.create({ intermediates: true, overwrite: true });
+      file.write(JSON.stringify({ ownerKey, items: cart.map(({ product, quantity }) => ({ productId: product.id, quantity })) }));
+    } catch {
+      // Local persistence is best effort; checkout remains server-idempotent in this session.
+    }
+  }, [cart, authUser, selectedShopId]);
 
   useEffect(() => {
     if (!isMobileFirebaseReady || !authUser || authUser.role !== 'SHOPKEEPER') return;
