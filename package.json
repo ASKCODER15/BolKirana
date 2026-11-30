@@ -10,7 +10,7 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "test": "tsx --test server/api.test.ts"
+    "test": "tsx --test server/api.test.ts tests/googleAuthProfile.test.ts tests/voiceLanguage.test.ts"
   },
   "dependencies": {
     "@react-three/fiber": "^9.8.2",

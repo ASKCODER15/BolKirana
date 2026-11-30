@@ -1,9 +1,14 @@
 import {
+  browserLocalPersistence,
   createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signOut,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
   updateProfile,
+  type User as FirebaseUser,
 } from 'firebase/auth';
 import {
   collection,
@@ -13,6 +18,7 @@ import {
   setDoc,
   updateDoc,
   addDoc,
+  runTransaction,
   writeBatch,
   query,
   where,
@@ -22,8 +28,33 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from './firebaseClient';
 import { splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from '../voiceLanguage';
+import {
+  describeGoogleAuthError,
+  isRoleMismatch,
+  roleMismatchMessage,
+  validateGoogleProfileCompletion,
+  type AccountRole,
+  type GoogleProfileCompletionParams,
+  type GoogleProfileDraft,
+} from './googleAuthProfile';
 
-export type AccountRole = 'CUSTOMER' | 'SHOPKEEPER';
+export type { AccountRole, GoogleProfileCompletionParams, GoogleProfileDraft } from './googleAuthProfile';
+export type GoogleSignInResult =
+  | { kind: 'profile'; user: ProductUser; store: LiveStore | null }
+  | { kind: 'profile_setup'; draft: GoogleProfileDraft };
+
+export interface GoogleProfileRecordParams {
+  uid: string;
+  email: string;
+  displayName: string;
+  phone: string;
+  role: AccountRole;
+  photoURL?: string;
+  deliveryAddress?: string;
+  storeName?: string;
+  storeAddress?: string;
+  upiId?: string;
+}
 export type FulfillmentMode = 'PICKUP' | 'DELIVERY';
 export type PaymentMethodCode = 'CASH_ON_DELIVERY' | 'PAY_AT_PICKUP' | 'UPI' | 'UDHAAR';
 export type PaymentStatusCode = 'UNPAID' | 'PENDING_VERIFICATION' | 'VERIFIED_PAID' | 'REFUNDED';
@@ -49,6 +80,7 @@ export interface ProductUser {
   uid: string;
   email: string;
   displayName: string;
+  photoURL: string;
   phone: string;
   role: AccountRole;
   storeId: string;
@@ -331,26 +363,57 @@ export function matchVoiceTranscriptToStoreProducts(
 }
 
 // ==================== AUTHENTICATION ====================
-export async function registerUserAccount(params: {
-  email: string;
-  password: string;
-  displayName: string;
-  phone: string;
-  role: AccountRole;
-  deliveryAddress?: string;
-  storeName?: string;
-  storeAddress?: string;
-  upiId?: string;
-}): Promise<{ user: ProductUser; store: LiveStore | null }> {
-  if (isFirebaseConfigured) {
-    const auth = getFirebaseAuth()!;
-    const db = getFirebaseDb()!;
-    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-    await updateProfile(cred.user, { displayName: params.displayName.trim() });
-    const uid = cred.user.uid;
-    const nowIso = new Date().toISOString();
+function mapFirestoreUser(fbUser: FirebaseUser | null, d: Record<string, unknown>): ProductUser {
+  return {
+    uid: String(d.uid || fbUser?.uid || ''),
+    email: String(d.email || fbUser?.email || ''),
+    displayName: String(d.displayName || fbUser?.displayName || 'User'),
+    photoURL: String(d.photoURL || fbUser?.photoURL || ''),
+    phone: String(d.phone || ''),
+    role: d.role === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER',
+    storeId: String(d.storeId || ''),
+    deliveryAddress: String(d.deliveryAddress || ''),
+    preferredLanguage: String(d.preferredLanguage || 'HINGLISH'),
+  };
+}
+
+async function loadStoreForUser(storeId: string): Promise<LiveStore | null> {
+  if (!storeId) return null;
+  const db = getFirebaseDb();
+  if (!db) return null;
+  const snap = await getDoc(doc(db, 'stores', storeId));
+  return snap.exists() ? mapFirestoreStore(snap.id, snap.data()) : null;
+}
+
+async function loadProfileForUid(uid: string): Promise<{ user: ProductUser; store: LiveStore | null } | null> {
+  const db = getFirebaseDb();
+  if (!db) return null;
+  const snap = await getDoc(doc(db, 'users', uid));
+  if (!snap.exists()) return null;
+  const user = { ...mapFirestoreUser(null, snap.data()), uid };
+  return { user, store: await loadStoreForUser(user.storeId) };
+}
+
+/**
+ * One-time profile creation. The Firestore transaction re-reads users/{uid} before writing,
+ * so a double submit or a second tab can never duplicate a store or overwrite an existing role.
+ */
+async function createUserAndStoreProfile(
+  params: GoogleProfileRecordParams
+): Promise<{ user: ProductUser; store: LiveStore | null }> {
+  const db = getFirebaseDb()!;
+  const uid = params.uid;
+  const nowIso = new Date().toISOString();
+  let storeId = '';
+  let created = false;
+
+  await runTransaction(db, async (tx) => {
+    const userRef = doc(db, 'users', uid);
+    const existing = await tx.get(userRef);
+    if (existing.exists()) return;
+
+    created = true;
     let store: LiveStore | null = null;
-    let storeId = '';
 
     if (params.role === 'SHOPKEEPER') {
       storeId = `store_${uid.slice(0, 10)}`;
@@ -369,7 +432,7 @@ export async function registerUserAccount(params: {
         deliveryEnabled: true,
         active: true,
       };
-      await setDoc(doc(db, 'stores', storeId), {
+      tx.set(doc(db, 'stores', storeId), {
         ownerId: uid,
         name: store.name,
         ownerName: store.ownerName,
@@ -387,9 +450,8 @@ export async function registerUserAccount(params: {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-
       for (const item of STARTER_CATALOGUE) {
-        await addDoc(collection(db, 'products'), {
+        tx.set(doc(collection(db, 'products')), {
           ownerId: uid,
           storeId,
           name: item.name,
@@ -408,29 +470,71 @@ export async function registerUserAccount(params: {
       }
     }
 
-    const userDoc: ProductUser = {
+    const email = params.email.trim().toLowerCase();
+    tx.set(userRef, {
+      uid,
+      role: params.role,
+      displayName: params.displayName.trim(),
+      photoURL: (params.photoURL || '').trim(),
+      email,
+      phone: params.phone.trim(),
+      deliveryAddress: (params.deliveryAddress || '').trim(),
+      preferredLanguage: 'HINGLISH',
+      storeId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  });
+
+  if (!created) {
+    const existing = await loadProfileForUid(uid);
+    if (existing) return existing;
+    throw new Error('Account profile could not be created. Please try again.');
+  }
+
+  return {
+    user: {
       uid,
       email: params.email.trim().toLowerCase(),
       displayName: params.displayName.trim(),
+      photoURL: (params.photoURL || '').trim(),
       phone: params.phone.trim(),
       role: params.role,
       storeId,
       deliveryAddress: (params.deliveryAddress || '').trim(),
       preferredLanguage: 'HINGLISH',
-    };
-    await setDoc(doc(db, 'users', uid), {
-      uid,
-      role: userDoc.role,
-      displayName: userDoc.displayName,
-      email: userDoc.email,
-      phone: userDoc.phone,
-      deliveryAddress: userDoc.deliveryAddress,
-      preferredLanguage: userDoc.preferredLanguage,
-      storeId,
-      createdAt: nowIso,
-      updatedAt: nowIso,
+    },
+    store: await loadStoreForUser(storeId),
+  };
+}
+
+export async function registerUserAccount(params: {
+  email: string;
+  password: string;
+  displayName: string;
+  phone: string;
+  role: AccountRole;
+  deliveryAddress?: string;
+  storeName?: string;
+  storeAddress?: string;
+  upiId?: string;
+}): Promise<{ user: ProductUser; store: LiveStore | null }> {
+  if (isFirebaseConfigured) {
+    const auth = getFirebaseAuth()!;
+    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+    await updateProfile(cred.user, { displayName: params.displayName.trim() });
+    return createUserAndStoreProfile({
+      uid: cred.user.uid,
+      email: cred.user.email || params.email,
+      displayName: params.displayName,
+      phone: params.phone,
+      role: params.role,
+      photoURL: cred.user.photoURL || '',
+      deliveryAddress: params.deliveryAddress,
+      storeName: params.storeName,
+      storeAddress: params.storeAddress,
+      upiId: params.upiId,
     });
-    return { user: userDoc, store };
   }
 
   const res = await localApi<{ token: string; user: Record<string, unknown>; store: Record<string, unknown> | null }>(
@@ -453,29 +557,10 @@ export async function signInUserAccount(
 ): Promise<{ user: ProductUser; store: LiveStore | null }> {
   if (isFirebaseConfigured) {
     const auth = getFirebaseAuth()!;
-    const db = getFirebaseDb()!;
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    const snap = await getDoc(doc(db, 'users', cred.user.uid));
-    if (!snap.exists()) {
-      throw new Error('Account profile missing. Please register again.');
-    }
-    const d = snap.data();
-    const user: ProductUser = {
-      uid: cred.user.uid,
-      email: String(d.email || cred.user.email || ''),
-      displayName: String(d.displayName || cred.user.displayName || 'User'),
-      phone: String(d.phone || ''),
-      role: (d.role === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER') as AccountRole,
-      storeId: String(d.storeId || ''),
-      deliveryAddress: String(d.deliveryAddress || ''),
-      preferredLanguage: String(d.preferredLanguage || 'HINGLISH'),
-    };
-    let store: LiveStore | null = null;
-    if (user.storeId) {
-      const sSnap = await getDoc(doc(db, 'stores', user.storeId));
-      if (sSnap.exists()) store = mapFirestoreStore(sSnap.id, sSnap.data());
-    }
-    return { user, store };
+    const profile = await loadProfileForUid(cred.user.uid);
+    if (!profile) throw new Error('Account profile missing. Please register again.');
+    return profile;
   }
 
   const res = await localApi<{ token: string; user: Record<string, unknown>; store: Record<string, unknown> | null }>(
@@ -490,6 +575,78 @@ export async function signInUserAccount(
     user: mapLocalUser(res.user),
     store: res.store ? mapLocalStore(res.store) : null,
   };
+}
+
+/** Real Firebase Google popup sign-in. Existing profiles win; new users get a setup draft. */
+export async function signInWithGoogleAccount(role: AccountRole): Promise<GoogleSignInResult> {
+  const auth = getFirebaseAuth();
+  if (!isFirebaseConfigured || !auth) throw new Error('Firebase Google sign-in is not configured.');
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
+    const profile = await loadProfileForUid(cred.user.uid);
+    if (profile) {
+      if (isRoleMismatch(role, profile.user.role)) {
+        await signOut(auth);
+        throw new Error(roleMismatchMessage(role));
+      }
+      return { kind: 'profile', ...profile };
+    }
+    return {
+      kind: 'profile_setup',
+      draft: {
+        uid: cred.user.uid,
+        email: cred.user.email || '',
+        displayName: cred.user.displayName || '',
+        photoURL: cred.user.photoURL || '',
+        role,
+      },
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('experience for this account')) throw err;
+    throw new Error(describeGoogleAuthError(err));
+  }
+}
+
+/** Completes a first-time Google profile once, using the authenticated Firebase identity. */
+export async function completeGoogleProfile(
+  draft: GoogleProfileDraft,
+  params: GoogleProfileCompletionParams
+): Promise<{ user: ProductUser; store: LiveStore | null }> {
+  const auth = getFirebaseAuth();
+  const currentUser = auth?.currentUser;
+  if (!auth || !currentUser) throw new Error('Google session expired. Please sign in again.');
+  if (currentUser.uid !== draft.uid) {
+    await signOut(auth);
+    throw new Error('Google session changed. Please sign in again.');
+  }
+
+  const validationError = validateGoogleProfileCompletion(params, draft.role);
+  if (validationError) throw new Error(validationError);
+
+  const existing = await loadProfileForUid(draft.uid);
+  if (existing) {
+    if (isRoleMismatch(draft.role, existing.user.role)) throw new Error(roleMismatchMessage(draft.role));
+    return existing;
+  }
+
+  await updateProfile(currentUser, {
+    displayName: params.displayName.trim(),
+    photoURL: draft.photoURL || null,
+  });
+  return createUserAndStoreProfile({
+    uid: draft.uid,
+    email: draft.email,
+    displayName: params.displayName,
+    phone: params.phone,
+    role: draft.role,
+    photoURL: draft.photoURL,
+    deliveryAddress: params.deliveryAddress,
+    storeName: params.storeName,
+    storeAddress: params.storeAddress,
+    upiId: params.upiId,
+  });
 }
 
 export async function signOutUserAccount(): Promise<void> {
@@ -511,35 +668,22 @@ export function subscribeAuthSession(
 ): Unsubscribe {
   if (isFirebaseConfigured) {
     const auth = getFirebaseAuth()!;
-    const db = getFirebaseDb()!;
+    // Explicit local persistence keeps web sessions across reloads/restarts.
+    void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
     return onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         cb({ user: null, store: null, ready: true });
         return;
       }
       try {
-        const snap = await getDoc(doc(db, 'users', fbUser.uid));
-        if (!snap.exists()) {
+        // A signed-in Google user with no Firestore profile stays signed out of the
+        // workspace until GOOGLE_SETUP completes; the Firebase session is kept alive.
+        const profile = await loadProfileForUid(fbUser.uid);
+        if (!profile) {
           cb({ user: null, store: null, ready: true });
           return;
         }
-        const d = snap.data();
-        const user: ProductUser = {
-          uid: fbUser.uid,
-          email: String(d.email || fbUser.email || ''),
-          displayName: String(d.displayName || fbUser.displayName || 'User'),
-          phone: String(d.phone || ''),
-          role: d.role === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER',
-          storeId: String(d.storeId || ''),
-          deliveryAddress: String(d.deliveryAddress || ''),
-          preferredLanguage: String(d.preferredLanguage || 'HINGLISH'),
-        };
-        let store: LiveStore | null = null;
-        if (user.storeId) {
-          const sSnap = await getDoc(doc(db, 'stores', user.storeId));
-          if (sSnap.exists()) store = mapFirestoreStore(sSnap.id, sSnap.data());
-        }
-        cb({ user, store, ready: true });
+        cb({ user: { ...profile.user, uid: fbUser.uid }, store: profile.store, ready: true });
       } catch {
         cb({ user: null, store: null, ready: true });
       }
@@ -1425,6 +1569,7 @@ function mapLocalUser(u: Record<string, unknown>): ProductUser {
     uid: String(u.id || u.uid || ''),
     email: String(u.email || ''),
     displayName: String(u.displayName || u.display_name || ''),
+    photoURL: String(u.photoURL || ''),
     phone: String(u.phone || ''),
     role: String(u.role) === 'SHOPKEEPER' ? 'SHOPKEEPER' : 'CUSTOMER',
     storeId: String(u.storeId || u.store_id || ''),
