@@ -362,6 +362,17 @@ export function matchVoiceTranscriptToStoreProducts(
   };
 }
 
+// Bound authentication/database operations so the UI can always leave its loading state.
+function withAuthTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId) clearTimeout(timeoutId);
+  });
+}
+
 // ==================== AUTHENTICATION ====================
 function mapFirestoreUser(fbUser: FirebaseUser | null, d: Record<string, unknown>): ProductUser {
   return {
@@ -406,8 +417,12 @@ async function createUserAndStoreProfile(
   const nowIso = new Date().toISOString();
   let storeId = '';
   let created = false;
+  // Generate product document references before entering the transaction.
+  // Firestore may retry the transaction callback; its document IDs must remain stable.
+  const productRefs = STARTER_CATALOGUE.map(() => doc(collection(db, 'products')));
 
-  await runTransaction(db, async (tx) => {
+  await withAuthTimeout(
+    runTransaction(db, async (tx) => {
     const userRef = doc(db, 'users', uid);
     const existing = await tx.get(userRef);
     if (existing.exists()) return;
@@ -450,8 +465,8 @@ async function createUserAndStoreProfile(
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-      for (const item of STARTER_CATALOGUE) {
-        tx.set(doc(collection(db, 'products')), {
+      STARTER_CATALOGUE.forEach((item, index) => {
+        tx.set(productRefs[index], {
           ownerId: uid,
           storeId,
           name: item.name,
@@ -467,7 +482,7 @@ async function createUserAndStoreProfile(
           createdAt: nowIso,
           updatedAt: nowIso,
         });
-      }
+      });
     }
 
     const email = params.email.trim().toLowerCase();
@@ -484,7 +499,10 @@ async function createUserAndStoreProfile(
       createdAt: nowIso,
       updatedAt: nowIso,
     });
-  });
+    }),
+    20000,
+    'Saving your account and store is taking too long. Check your internet connection and retry using the same email.'
+  );
 
   if (!created) {
     const existing = await loadProfileForUid(uid);
@@ -521,28 +539,81 @@ export async function registerUserAccount(params: {
 }): Promise<{ user: ProductUser; store: LiveStore | null }> {
   if (isFirebaseConfigured) {
     const auth = getFirebaseAuth()!;
-    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-    await updateProfile(cred.user, { displayName: params.displayName.trim() });
-    return createUserAndStoreProfile({
-      uid: cred.user.uid,
-      email: cred.user.email || params.email,
+    const normalizedEmail = params.email.trim().toLowerCase();
+    let firebaseUser: FirebaseUser;
+
+    try {
+      const credential = await withAuthTimeout(
+        createUserWithEmailAndPassword(auth, normalizedEmail, params.password),
+        15000,
+        'Account creation is taking too long. Check your internet connection and try again.'
+      );
+      firebaseUser = credential.user;
+    } catch (createError) {
+      const code = typeof createError === 'object' && createError && 'code' in createError
+        ? String((createError as { code?: unknown }).code || '')
+        : '';
+      if (code !== 'auth/email-already-in-use') throw createError;
+
+      // If a previous attempt created the Firebase login but did not finish its
+      // Firestore profile, let the same email/password resume setup.
+      const credential = await withAuthTimeout(
+        signInWithEmailAndPassword(auth, normalizedEmail, params.password),
+        15000,
+        'We found your login, but could not resume account setup. Check your connection and retry.'
+      );
+      firebaseUser = credential.user;
+
+      const existing = await withAuthTimeout(
+        loadProfileForUid(firebaseUser.uid),
+        12000,
+        'Your account exists, but its profile could not be loaded. Check your connection and retry.'
+      );
+      if (existing) {
+        if (isRoleMismatch(params.role, existing.user.role)) {
+          await signOut(auth);
+          throw new Error(roleMismatchMessage(params.role));
+        }
+        return existing;
+      }
+    }
+
+    await withAuthTimeout(
+      updateProfile(firebaseUser, { displayName: params.displayName.trim() }),
+      10000,
+      'Your login was created, but updating your profile is taking too long. Retry with the same email.'
+    );
+
+    const result = await createUserAndStoreProfile({
+      uid: firebaseUser.uid,
+      email: firebaseUser.email || normalizedEmail,
       displayName: params.displayName,
       phone: params.phone,
       role: params.role,
-      photoURL: cred.user.photoURL || '',
+      photoURL: firebaseUser.photoURL || '',
       deliveryAddress: params.deliveryAddress,
       storeName: params.storeName,
       storeAddress: params.storeAddress,
       upiId: params.upiId,
     });
+
+    if (isRoleMismatch(params.role, result.user.role)) {
+      await signOut(auth);
+      throw new Error(roleMismatchMessage(params.role));
+    }
+    return result;
   }
 
-  const res = await localApi<{ token: string; user: Record<string, unknown>; store: Record<string, unknown> | null }>(
-    '/api/auth/register',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }
+  const res = await withAuthTimeout(
+    localApi<{ token: string; user: Record<string, unknown>; store: Record<string, unknown> | null }>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify(params),
+      }
+    ),
+    15000,
+    'Account creation is taking too long. Check your connection and try again.'
   );
   setLocalToken(res.token);
   return {
