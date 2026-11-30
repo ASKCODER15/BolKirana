@@ -1,8 +1,12 @@
 import { computeLineTotalPaise, formatPaiseInr, type FulfillmentType } from './db.js';
-import { normalizeVoiceDigits, splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from './voiceLanguage.js';
+import { normalizeVoiceDigits, splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms, getVoiceSynonymGroup } from './voiceLanguage.js';
 
 export const MAX_TRANSCRIPT_LENGTH = 500;
 export const MAX_PROPOSED_QUANTITY = 100;
+
+export function normalizeHindiDigits(text: string): string {
+  return normalizeVoiceDigits(text);
+}
 
 export interface ProductRow {
   id: string;
@@ -501,7 +505,7 @@ export function interpretExpenseCommandOffline(
 ): ExpenseProposal {
   const normalized = normalizeHindiDigits(transcript.trim());
   const lower = normalized.toLowerCase();
-  const matches = Array.from(lower.matchAll(/(\d+(?:\.\d+)?)/g)).map((m) => parseFloat(m[1]));
+  const matches = Array.from(lower.matchAll(/(\d+(?:\.\d+)?)/g), (match) => parseFloat(match[1] ?? '0'));
   const amountInr = matches.length > 0 ? Math.max(...matches) : 0;
 
   const matchedVendor = vendors.find((v) =>
@@ -801,7 +805,7 @@ export function interpretShopkeeperVoiceCommand(
   if (
     (lower.includes('new product') || lower.includes('नया product') || lower.includes('नया प्रोडक्ट') || lower.includes('add product') || lower.includes('product add'))
   ) {
-    const afterComma = normalized.split(/,|:/).map((s) => s.trim()).filter(Boolean);
+    const afterComma = normalized.split(/,|:/).map((segment: string) => segment.trim()).filter(Boolean);
     const priceMatch = normalized.match(/(\d+(?:\.\d+)?)\s*(?:rs|rupaye|rupees|inr|₹|रुपये|रुपए)/i);
     const priceInr = priceMatch ? parseFloat(priceMatch[1]) : 0;
     const unitMatch = lower.match(/\b(kg|kilo|किलो|litre|liter|l|packet|pack|piece|pcs|bottle|jar)\b/);
@@ -1005,7 +1009,7 @@ export function buildSmartBudgetAutoPlan(
   }
 
   for (const concept of intentTerms) {
-    const syns = MULTILINGUAL_SYNONYMS[concept] ?? [concept];
+    const syns = getVoiceSynonymGroup(concept);
     const match = catalogue.find(
       (p) =>
         p.is_available &&
