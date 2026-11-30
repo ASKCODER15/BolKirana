@@ -8,7 +8,7 @@
   "theme_color": "#176B4D",
   "icons": [
     {
-      "src": "/assets/bolkirana-customer-512.png?v=1.1.3",
+      "src": "/assets/bolkirana-customer-512.png?v=1.1.4",
       "sizes": "512x512",
       "type": "image/png"
     }

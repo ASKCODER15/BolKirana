@@ -18,12 +18,12 @@ Customers can discover nearby stores, speak their grocery requirements in Indian
 | Customer Browser App | Available through the live website |
 | Shopkeeper Browser Dashboard | Available through the live website |
 | GitHub Repository | https://github.com/ASKCODER15/BolKirana |
-| Latest Android Release | https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.3 |
+| Latest Android Release | https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.4 |
 
-### Android Applications — v1.1.3
+### Android Applications — v1.1.4
 
-- **BolKirana Customer:** [Download Customer APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.3/BolKirana-Customer-v1.1.3.apk)
-- **BolKirana Dukaan:** [Download Shopkeeper APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.3/BolKirana-Dukaan-v1.1.3.apk)
+- **BolKirana Customer:** [Download Customer APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.4/BolKirana-Customer-v1.1.4.apk)
+- **BolKirana Dukaan:** [Download Shopkeeper APK](https://github.com/ASKCODER15/BolKirana/releases/download/v1.1.4/BolKirana-Dukaan-v1.1.4.apk)
 
 The APKs are optional. Both customer and shopkeeper experiences are also accessible directly through the website without installing an application.
 
@@ -126,7 +126,7 @@ The public website uses:
 
 Both browser experiences use the same cloud backend.
 
-The v1.1.3 Android applications are also configured to connect to this Firebase project over HTTPS.
+The v1.1.4 Android applications are also configured to connect to this Firebase project over HTTPS.
 
 ### Local Docker Application
 
@@ -284,11 +284,11 @@ The website defaults to the existing `bolkirana-market-2026` Firebase project wh
 
 ### Android Testing Disclosure
 
-The v1.1.3 APKs were built and their package IDs, version numbers, HTTPS configuration, and signatures were verified.
+The v1.1.4 APKs were built and their package IDs, version numbers, HTTPS configuration, and signatures were verified.
 
 Physical Android installation, microphone interaction, native speech recognition, and Google Sign-In have not yet been independently verified on a physical device. Google Sign-In is implemented in code, but do not treat it as device-tested until a real Android sign-in succeeds.
 
-The published v1.1.3 APKs are internal sideloading builds, not Play Store releases. They were rebuilt from `main` with Android versionName 1.1.3 and versionCode 6, so they install as an update over earlier builds. Package IDs, version numbers, Firebase backend configuration and APK signatures were verified before attaching them to the GitHub release. Physical-device installation and sign-in testing are still pending.
+The published v1.1.4 APKs are internal sideloading builds, not Play Store releases. They were built from `main` commit `db854fd1f00bf284a3b334e21d2f0d8cf2d4c4b5` with Android versionName 1.1.4 and versionCode 7, so they install as an update over earlier builds. This release also includes the Dukaan authentication and account-setup recovery fix. Package IDs, version numbers, Firebase backend configuration and APK signatures were verified before attaching them to the GitHub release. Physical-device installation and sign-in testing are still pending.
 
 ---
 
@@ -312,8 +312,9 @@ These limitations are documented rather than presented as completed functionalit
 | v1.0.1 | Initial Android applications using Express and SQLite |
 | v1.1.0 | Android Firebase migration |
 | v1.1.3 | Customer and Dukaan branding, redesigned authentication UI, native Google Sign-In implementation, Firebase configuration, and prototype downloads |
+| v1.1.4 | Dukaan authentication and account-setup recovery fix, Android versionCode 7, and refreshed Customer/Dukaan APKs |
 
-Latest release: [BolKirana v1.1.3](https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.3)
+Latest release: [BolKirana v1.1.4](https://github.com/ASKCODER15/BolKirana/releases/tag/v1.1.4)
 
 ---
 
