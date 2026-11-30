@@ -1,4 +1,5 @@
 import { computeLineTotalPaise, formatPaiseInr, type FulfillmentType } from './db.js';
+import { normalizeVoiceDigits, splitVoiceOrderSegments, extractVoiceQuantity, getMultilingualProductTerms } from '../src/voiceLanguage.js';
 
 export const MAX_TRANSCRIPT_LENGTH = 500;
 export const MAX_PROPOSED_QUANTITY = 100;
@@ -93,52 +94,6 @@ export interface ExpenseProposal {
   usedFallback: boolean;
 }
 
-const NUMBER_WORDS: Array<[string, number]> = [
-  ['दीड', 1.5], ['did', 1.5], ['डेढ़', 1.5], ['dedh', 1.5],
-  ['अडीच', 2.5], ['adich', 2.5], ['ढाई', 2.5], ['dhai', 2.5],
-  ['अर्धा', 0.5], ['अर्धी', 0.5], ['ardha', 0.5], ['आधा', 0.5], ['आधी', 0.5], ['aadha', 0.5], ['aadhi', 0.5], ['half', 0.5], ['arai', 0.5], ['ara', 0.5], ['அரை', 0.5], ['అర', 0.5], ['ಅರ್ಧ', 0.5], ['അര', 0.5],
-  ['पाव', 0.25], ['paav', 0.25], ['quarter', 0.25], ['kaal', 0.25],
-  ['एक', 1], ['ek', 1], ['one', 1], ['onru', 1], ['oru', 1], ['okati', 1], ['ondu', 1], ['onnu', 1], ['ஒன்று', 1], ['ஒரு', 1], ['ఒకటి', 1], ['ಒಂದು', 1], ['ഒന്ന്', 1],
-  ['दोन', 2], ['don', 2], ['दो', 2], ['do', 2], ['two', 2], ['irandu', 2], ['rendu', 2], ['eradu', 2], ['randu', 2], ['இரண்டு', 2], ['రెండు', 2], ['ಎರಡು', 2], ['രണ്ട്', 2],
-  ['तीन', 3], ['teen', 3], ['three', 3], ['mundru', 3], ['moonu', 3], ['moodu', 3], ['mooru', 3], ['moonnu', 3], ['மூன்று', 3], ['మూడు', 3], ['ಮೂರು', 3], ['മൂന്ന്', 3],
-  ['चार', 4], ['char', 4], ['chaar', 4], ['four', 4], ['naangu', 4], ['naalu', 4], ['naalugu', 4], ['naalku', 4],
-  ['पाच', 5], ['पाँच', 5], ['पांच', 5], ['paach', 5], ['paanch', 5], ['panch', 5], ['five', 5], ['ainthu', 5], ['aidu', 5], ['anju', 5],
-  ['सहा', 6], ['saha', 6], ['छह', 6], ['chhah', 6], ['six', 6],
-  ['सात', 7], ['saat', 7], ['seven', 7],
-  ['आठ', 8], ['aath', 8], ['eight', 8],
-  ['नऊ', 9], ['नौ', 9], ['nau', 9], ['nine', 9],
-  ['दहा', 10], ['daha', 10], ['दस', 10], ['das', 10], ['ten', 10],
-];
-
-/**
- * Cross-language semantic synonym dictionary spanning English, Hindi, Marathi,
- * Tamil, Telugu, Kannada, and Malayalam. Ensures that e.g. "sugar", "chini",
- * "sakhar", "சர்க்கரை", "చక్కెర", "ಸಕ್ಕರೆ", "പഞ്ചസാര" all resolve to the
- * SAME canonical product and are NEVER multiplied/doubled when translated.
- */
-const MULTILINGUAL_SYNONYMS: Record<string, string[]> = {
-  sugar: ['sugar', 'chini', 'cheeni', 'चीनी', 'शक्कर', 'sakhar', 'साखर', 'சர்க்கரை', 'sarkkarai', 'చక్కెర', 'chakkera', 'ಸಕ್ಕರೆ', 'sakkare', 'പഞ്ചസാര', 'panchasara'],
-  rice: ['rice', 'basmati', 'chawal', 'चावल', 'tandul', 'तांदूळ', 'அரிசி', 'arisi', 'బియ్యం', 'biyyam', 'ಅಕ್ಕಿ', 'akki', 'അരി', 'ari'],
-  atta: ['atta', 'aata', 'wheat', 'flour', 'आटा', 'गहू पीठ', 'kanik', 'pith', 'கோதுமை மாவு', 'godhumai', 'గోధుమ పిండి', 'godhuma', 'ಗೋಧಿ ಹಿಟ್ಟು', 'godhi', 'ഗോതമ്പ് പൊടി', 'gothambu'],
-  milk: ['milk', 'doodh', 'dudh', 'दूध', 'பால்', 'paal', 'పాలు', 'paalu', 'ಹಾಲು', 'haalu', 'പാൽ'],
-  dal: ['toor dal', 'tur dal', 'arhar', 'dal', 'daal', 'दाल', 'तूर डाळ', 'डाळ', 'பருப்பு', 'paruppu', 'పప్పు', 'pappu', 'ಬೇಳೆ', 'bele', 'പരിപ്പ്', 'parippu'],
-  salt: ['salt', 'namak', 'नमक', 'mith', 'मीठ', 'உப்பு', 'uppu', 'ఉప్పు', 'ಉಪ್ಪು', 'ഉപ്പ്'],
-  oil: ['oil', 'tel', 'तेल', 'எண்ணெய்', 'ennai', 'నూనె', 'noone', 'ಎಣ್ಣೆ', 'enne', 'എണ്ണ', 'enna'],
-  tea: ['tea', 'chai', 'चाय', 'chaha', 'चहा', 'தேநீர்', 'theeneer', 'టీ', 'ಚಹಾ', 'ചായ', 'chaya'],
-  turmeric: ['turmeric', 'haldi', 'हल्दी', 'halad', 'हळद', 'மஞ்சள்', 'manjal', 'పసుపు', 'pasupu', 'ಅರಿಶಿನ', 'arishina', 'മഞ്ഞൾ'],
-  biscuit: ['biscuit', 'biscuits', 'parle', 'बिस्किट', 'பிஸ்கட்', 'బిస్కెట్', 'ಬಿಸ್ಕೆಟ್', 'ബിസ്കറ്റ്'],
-  noodles: ['maggi', 'noodles', 'मैगी', 'मेगी', 'மேகி', 'మ్యాగీ', 'ಮ್ಯಾಗಿ', 'മാഗി'],
-};
-
-const HINDI_DIGITS: Record<string, string> = {
-  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
-  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
-};
-
-export function normalizeHindiDigits(text: string): string {
-  return text.replace(/[०-९]/g, (ch) => HINDI_DIGITS[ch] ?? ch);
-}
-
 export function detectLanguage(utterance: string): SupportedLanguage {
   if (/[\u0B80-\u0BFF]/.test(utterance)) return 'TAMIL';
   if (/[\u0C00-\u0C7F]/.test(utterance)) return 'TELUGU';
@@ -170,6 +125,7 @@ export function detectLanguage(utterance: string): SupportedLanguage {
   if (marathiDevanagari.some((m) => utterance.includes(m)) || marathiRoman.some((m) => lower.includes(m))) {
     return 'MARATHI';
   }
+  if (/[\u0900-\u097F]/.test(utterance) && /[A-Za-z]/.test(utterance)) return 'HINGLISH';
   if (/[\u0900-\u097F]/.test(utterance)) return 'HINDI';
   const markers = [
     'bhaiya', 'chawal', 'chini', 'doodh', 'atta', 'aata', 'namak',
@@ -180,21 +136,7 @@ export function detectLanguage(utterance: string): SupportedLanguage {
 }
 
 function getProductTerms(p: ProductRow): string[] {
-  const baseText = `${p.name} ${p.local_name} ${p.aliases}`.toLowerCase();
-  const extraSynonyms: string[] = [];
-  for (const [concept, syns] of Object.entries(MULTILINGUAL_SYNONYMS)) {
-    if (baseText.includes(concept) || syns.some((s) => baseText.includes(s))) {
-      extraSynonyms.push(...syns);
-    }
-  }
-  const parts = [
-    p.name.toLowerCase(),
-    p.local_name.toLowerCase(),
-    ...p.aliases.toLowerCase().split(',').map((s) => s.trim()),
-    ...extraSynonyms,
-  ].filter((t) => t.length >= 2);
-  // Longest terms first for more specific matching
-  return Array.from(new Set(parts)).sort((a, b) => b.length - a.length);
+  return getMultilingualProductTerms([p.name, p.local_name, p.aliases]);
 }
 
 function findBestProductMatchWithTerm(
@@ -221,25 +163,8 @@ function findBestProductMatch(clauseLower: string, catalogue: ProductRow[]): Pro
 }
 
 function extractQuantity(clauseLower: string): number | null {
-  // Handle grams like 500g / 250g -> 0.5 / 0.25
-  const gramMatch = clauseLower.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gram|grams|ग्राम)\b/);
-  if (gramMatch) {
-    const grams = parseFloat(gramMatch[1]);
-    if (Number.isFinite(grams) && grams > 0) {
-      return grams >= 100 ? Math.round((grams / 1000) * 100) / 100 : grams;
-    }
-  }
-  const numMatch = clauseLower.match(/(\d+(?:\.\d+)?)/);
-  if (numMatch) {
-    const val = parseFloat(numMatch[1]);
-    if (Number.isFinite(val) && val > 0 && val <= 100) return val;
-  }
-  for (const [word, val] of NUMBER_WORDS) {
-    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`, 'i');
-    if (re.test(clauseLower)) return val;
-  }
-  return null;
+  const quantity = extractVoiceQuantity(clauseLower, 0);
+  return quantity > 0 && quantity <= MAX_PROPOSED_QUANTITY ? quantity : null;
 }
 
 function formatQty(qty: number): string {
@@ -276,10 +201,7 @@ export function interpretGroceryOrderOffline(
     fulfillmentPreference = 'PICKUP';
   }
 
-  const clauses = normalized
-    .split(/,| आणि | ani | और | aur | and | மற்றும் | మరియు | ಮತ್ತು | ഒപ്പം |&|\n/i)
-    .map((c) => c.trim())
-    .filter(Boolean);
+  const clauses = splitVoiceOrderSegments(normalized);
 
   const matchedMap = new Map<string, { prod: ProductRow; qty: number; terms: Set<string> }>();
   const semanticNotes: string[] = [];
